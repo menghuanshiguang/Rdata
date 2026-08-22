@@ -21,6 +21,29 @@ def _to_float(v: Any) -> float | None:
         return None
 
 
+def _parse_pct(v: Any) -> float | None:
+    if v is None:
+        return None
+    s = str(v).replace(",", "").replace("%", "").strip()
+    return _to_float(s)
+
+
+def _parse_date_flex(v: Any) -> datetime | None:
+    from datetime import datetime
+    if v is None or str(v).strip() in ("", "-", "--"):
+        return None
+    s = str(v).strip()
+    for fmt in ("%Y-%m-%d", "%m-%d"):
+        try:
+            dt = datetime.strptime(s, fmt)
+            if fmt == "%m-%d":
+                dt = dt.replace(year=datetime.now().year)
+            return dt
+        except ValueError:
+            continue
+    return None
+
+
 def _import_akshare():
     try:
         import akshare as ak  # type: ignore
@@ -265,11 +288,83 @@ def fetch_repurchase_summary() -> dict[str, Any]:
                 continue
             if start <= d <= end:
                 count += 1
-                total_amount += _to_float(row.get("已回购金额")) or 0.0
+                amt = _to_float(row.get("已回购金额"))
+                if amt is None:
+                    amt = _to_float(row.get("计划回购金额区间-下限"))
+                total_amount += amt or 0.0
         return {
             "repurchase_count_7d": count,
             "repurchase_amount_7d": total_amount,
             "date": end.strftime("%Y-%m-%d"),
+            "source": "akshare",
+        }
+    except Exception:
+        return {}
+
+
+def fetch_new_funds() -> dict[str, Any]:
+    """AKShare：新基金发行/募集情况。"""
+    ak = _import_akshare()
+    if ak is None:
+        return {}
+    try:
+        from datetime import datetime
+        df = ak.fund_new_found_ths()
+        if df is None or df.empty:
+            return {}
+        total = len(df)
+        month_count = 0
+        now = datetime.now()
+        for _, row in df.iterrows():
+            try:
+                start = _parse_date_flex(row.get("募集起始日"))
+                if start is not None and start.year == now.year and start.month == now.month:
+                    month_count += 1
+            except Exception:
+                continue
+        return {
+            "new_fund_total": total,
+            "new_fund_month": month_count,
+            "date": now.strftime("%Y-%m-%d"),
+            "source": "akshare",
+        }
+    except Exception:
+        return {}
+
+
+def fetch_ipo_break_rate() -> dict[str, Any]:
+    """AKShare：近期新股首日表现（以首日最高涨幅近似破发率）。"""
+    ak = _import_akshare()
+    if ak is None:
+        return {}
+    try:
+        from datetime import datetime, timedelta
+        df = ak.stock_ipo_ths(symbol="全部A股")
+        if df is None or df.empty:
+            return {}
+        now = datetime.now()
+        start = now - timedelta(days=90)
+        gains = []
+        count = 0
+        for _, row in df.iterrows():
+            listing = _parse_date_flex(row.get("上市日期"))
+            if listing is None:
+                continue
+            if listing < start or listing > now:
+                continue
+            count += 1
+            g = _parse_pct(row.get("首日最高涨幅"))
+            if g is not None:
+                gains.append(g)
+        if not gains:
+            return {}
+        broken = sum(1 for g in gains if g < 0)
+        return {
+            "ipo_count_90d": count,
+            "ipo_break_count": broken,
+            "ipo_break_rate": broken / len(gains) * 100,
+            "ipo_avg_gain": sum(gains) / len(gains),
+            "date": now.strftime("%Y-%m-%d"),
             "source": "akshare",
         }
     except Exception:

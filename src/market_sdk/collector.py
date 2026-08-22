@@ -509,6 +509,38 @@ def _build_institutional_indicators(result_map: dict[str, Any], tolerance: float
             [{"source": "akshare", "value": bn["break_net_ratio"]}],
             unit="%", tolerance=tolerance,
         )
+    nf = result_map.get("akshare_newfund") or {}
+    if nf.get("new_fund_total") is not None:
+        out["new_fund_total"] = reconcile(
+            "new_fund_total", "新基金数量",
+            [{"source": "akshare", "value": nf["new_fund_total"]}],
+            unit="只", tolerance=tolerance,
+        )
+    if nf.get("new_fund_month") is not None:
+        out["new_fund_month"] = reconcile(
+            "new_fund_month", "本月新基金",
+            [{"source": "akshare", "value": nf["new_fund_month"]}],
+            unit="只", tolerance=tolerance,
+        )
+    ipo = result_map.get("akshare_ipo") or {}
+    if ipo.get("ipo_count_90d") is not None:
+        out["ipo_count_90d"] = reconcile(
+            "ipo_count_90d", "近90日新股数量",
+            [{"source": "akshare", "value": ipo["ipo_count_90d"]}],
+            unit="只", tolerance=tolerance,
+        )
+    if ipo.get("ipo_break_rate") is not None:
+        out["ipo_break_rate"] = reconcile(
+            "ipo_break_rate", "新股破发率(近似)",
+            [{"source": "akshare", "value": ipo["ipo_break_rate"]}],
+            unit="%", tolerance=tolerance,
+        )
+    if ipo.get("ipo_avg_gain") is not None:
+        out["ipo_avg_gain"] = reconcile(
+            "ipo_avg_gain", "新股首日平均涨幅",
+            [{"source": "akshare", "value": ipo["ipo_avg_gain"]}],
+            unit="%", tolerance=tolerance,
+        )
     return out
 
 
@@ -539,6 +571,8 @@ def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
         "akshare_sentiment": lambda: akshare_adapter.fetch_market_sentiment(),
         "akshare_repurchase": lambda: akshare_adapter.fetch_repurchase_summary(),
         "akshare_breaknet": lambda: akshare_adapter.fetch_break_net(),
+        "akshare_newfund": lambda: akshare_adapter.fetch_new_funds(),
+        "akshare_ipo": lambda: akshare_adapter.fetch_ipo_break_rate(),
         "sina_cnh": lambda: sina.fetch_cnh(timeout=timeout),
         "multpl_gdp": lambda: multpl.fetch_us_gdp(),
     }

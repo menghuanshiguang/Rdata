@@ -169,6 +169,11 @@ class Summary:
             lines.append(f"近7日已回购金额：{format_amount_cn(rep.value)}")
         else:
             lines.append("近7日已回购金额：暂无数据")
+        lines.append(_line("新基金数量", ind.get("new_fund_total"), " 只"))
+        lines.append(_line("本月新基金", ind.get("new_fund_month"), " 只"))
+        lines.append(_line("近90日新股数量", ind.get("ipo_count_90d"), " 只"))
+        lines.append(_line("新股破发率(近似)", ind.get("ipo_break_rate"), "%"))
+        lines.append(_line("新股首日平均涨幅", ind.get("ipo_avg_gain"), "%"))
 
         lines += ["", "【数据质量】"]
         quality_counts: dict[str, int] = {}
