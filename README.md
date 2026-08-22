@@ -2,7 +2,7 @@
 
 Windows 市场数据一键抓取 SDK。
 
-- 多数据源：东方财富、新浪财经、腾讯财经、FRED、Yahoo Finance、Stooq
+- 多数据源：东方财富、新浪财经、腾讯财经、FRED、Yahoo Finance、Stooq、可选 AKShare
 - 数据范围：核心数据 + 增强数据
 - 多源交叉校验，避免单一数据源失效导致错误数据
 - 一键输出：终端汇总、JSON、Excel
@@ -17,6 +17,12 @@ python -m pip install -r requirements.txt
 
 ```bash
 pip install -e .
+```
+
+可选安装 AKShare（用于增强美债收益率等东方财富数据）：
+
+```bash
+pip install -e ".[akshare]"
 ```
 
 ## 一键运行
