@@ -18,9 +18,9 @@ class TestQuality(unittest.TestCase):
         self.assertEqual(ind.quality, "high")
         self.assertAlmostEqual(ind.value, 100.05, places=2)
 
-    def test_reconcile_single_low(self):
+    def test_reconcile_single_medium(self):
         ind = reconcile("test", "测试", [{"source": "a", "value": 100}])
-        self.assertEqual(ind.quality, "low")
+        self.assertEqual(ind.quality, "medium")
 
     def test_reconcile_conflict(self):
         ind = reconcile(

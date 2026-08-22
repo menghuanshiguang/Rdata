@@ -1,5 +1,6 @@
 from __future__ import annotations
 
+import math
 from datetime import datetime, timedelta
 from typing import Any
 
@@ -16,7 +17,10 @@ def _to_float(v: Any) -> float | None:
     try:
         if v is None or v == "" or v == "-" or v == "--":
             return None
-        return float(v)
+        f = float(v)
+        if math.isnan(f) or math.isinf(f):
+            return None
+        return f
     except (TypeError, ValueError):
         return None
 
@@ -122,7 +126,7 @@ def fetch_north_money() -> dict[str, Any]:
     try:
         df = ak.stock_hsgt_fund_flow_summary_em()
         if df is None or df.empty:
-            return {}
+            return _fetch_north_history()
         north = 0.0
         found = False
         for _, row in df.iterrows():
@@ -132,7 +136,41 @@ def fetch_north_money() -> dict[str, Any]:
                 if v is not None:
                     north += v
                     found = True
-        return {"north_net": north if found else None, "source": "akshare"}
+        if found and north != 0:
+            return {"north_net": north, "source": "akshare", "date": str(row.get("交易日期", "")), "current": True}
+        # 当前为0/休市时，回退到最近一个有效历史交易日
+        hist = _fetch_north_history()
+        if hist:
+            return hist
+        return {"north_net": None, "source": "akshare"}
+    except Exception:
+        return _fetch_north_history()
+
+
+def _fetch_north_history() -> dict[str, Any]:
+    """从东方财富沪深港通历史中找最近一个有效北向净流入日。"""
+    ak = _import_akshare()
+    if ak is None:
+        return {}
+    try:
+        df = ak.stock_hsgt_hist_em(symbol="北向资金")
+        if df is None or df.empty:
+            return {}
+        # 优先使用“当日资金流入”，其次“当日成交净买额”
+        for col in ("当日资金流入", "当日成交净买额"):
+            if col not in df.columns:
+                continue
+            for _, row in df.iloc[::-1].iterrows():
+                v = _to_float(row.get(col))
+                if v is not None:
+                    return {
+                        "north_net": v,
+                        "source": "akshare_history",
+                        "date": str(row.get("日期", "")),
+                        "unit": "亿元",
+                        "historical": True,
+                    }
+        return {}
     except Exception:
         return {}
 

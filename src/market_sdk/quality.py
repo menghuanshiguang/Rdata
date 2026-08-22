@@ -31,6 +31,7 @@ def reconcile(
     unit: str = "",
     tolerance: float = 0.005,
     min_abs_tolerance: float = 0.01,
+    single_quality: str = "medium",
 ) -> Indicator:
     """多源调和：合并多个数据源结果并生成置信度。
 
@@ -70,7 +71,7 @@ def reconcile(
             change_pct=it["change_pct"],
             source=it["source"],
             sources=sources,
-            quality="low",
+            quality=single_quality,
             timestamp=it["timestamp"],
             raw=it["raw"],
             warnings=["单源数据，未经过多源交叉确认"],

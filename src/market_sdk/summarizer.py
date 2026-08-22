@@ -51,12 +51,12 @@ def _line(name: str, indicator: Optional[Indicator], suffix: str = "") -> str:
     warn = ""
     if indicator.quality == "stale":
         warn = "（缓存数据）"
-    elif indicator.quality == "low":
-        warn = "（单源）"
     elif indicator.quality == "conflict":
         warn = "（冲突）"
     elif indicator.quality == "unavailable":
         warn = "（缺失）"
+    elif len(indicator.sources) <= 1:
+        warn = "（单源）"
     return f"{name}：{value}{suffix}{pct}{warn}"
 
 
@@ -150,6 +150,7 @@ class Summary:
         lines.append(_line("上证50 PE 10年分位", ind.get("sz50_pe_percentile_10y"), "%"))
         lines.append(_line("上证50 PB", ind.get("sz50_pb"), ""))
         lines.append(_line("上证50 PB 10年分位", ind.get("sz50_pb_percentile_10y"), "%"))
+        lines.append("  PE口径：乐咕乐股滚动市盈率；此前14.85为中证官网口径，已统一为滚动口径")
         lines.append(_line("上证50股息率", ind.get("sz50_dividend_yield"), "%"))
         lines.append(_line("上证50股债性价比", ind.get("spread_sz50"), "%"))
         buff = ind.get("buffett")
@@ -173,9 +174,10 @@ class Summary:
         lines += ["", "【资金与机构动向】"]
         north = ind.get("north_money")
         if north and north.value is None:
-            lines.append("北向资金：休市/最近有效数据缺失（不以0元冒充）")
-        else:
-            lines.append(_line("北向资金", north, " 元"))
+            lines.append("北向资金：暂无有效数据（不以0元冒充）")
+        elif north and north.value is not None:
+            date_note = f"（最近有效 {north.timestamp}）" if north.timestamp else ""
+            lines.append(f"北向资金：{north.value:.2f} 亿元{date_note}")
         lines.append(_line("主力资金净流入", ind.get("main_flow"), " 元"))
         margin = ind.get("margin_finance_balance")
         if margin and margin.value is not None:

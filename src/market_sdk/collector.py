@@ -385,12 +385,14 @@ def _build_enhanced_indicators(result_map: dict[str, Any], tolerance: float) -> 
             north_candidates.append({
                 "source": "akshare" if source_name == "akshare_enhanced" else "eastmoney",
                 "value": north["north_net"],
+                "timestamp": north.get("date", ""),
+                "unit": north.get("unit", "元"),
             })
     if north_candidates:
         nonzero = [c for c in north_candidates if c.get("value")]
         if nonzero:
             out["north_money"] = reconcile(
-                "north_money", "北向资金", north_candidates, unit="元", tolerance=tolerance,
+                "north_money", "北向资金", nonzero, unit="元", tolerance=tolerance,
             )
         else:
             out["north_money"] = Indicator(
