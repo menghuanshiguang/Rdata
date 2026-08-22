@@ -143,33 +143,59 @@ def _latest_row(df):
     return df.iloc[-1]
 
 
+def _percentile_recent(df, value_col: str, latest: float, rows: int = 2520) -> float | None:
+    """计算最近 rows 个交易日中的历史分位。"""
+    if df is None or value_col not in df.columns:
+        return None
+    vals = []
+    for v in df[value_col].tail(rows):
+        x = _to_float(v)
+        if x is not None:
+            vals.append(x)
+    if not vals:
+        return None
+    below = sum(1 for x in vals if x <= latest)
+    return below / len(vals) * 100
+
+
 def fetch_index_valuation() -> dict[str, Any]:
-    """AKShare：上证50/沪深300 PE、PB、股息率。"""
+    """AKShare：上证50/沪深300 PE、PB、股息率、历史分位。"""
     ak = _import_akshare()
     if ak is None:
         return {}
     out: dict[str, Any] = {}
-    try:
-        # 中证指数官网：PE + 股息率
-        for index_name, symbol in [("hs300", "000300"), ("sz50", "000016")]:
-            df = ak.stock_zh_index_value_csindex(symbol=symbol)
+    for index_name, pe_symbol, cs_symbol in [
+        ("hs300", "沪深300", "000300"),
+        ("sz50", "上证50", "000016"),
+    ]:
+        try:
+            df = ak.stock_index_pe_lg(symbol=pe_symbol)
             row = _latest_row(df)
-            if row is None:
-                continue
-            out[f"{index_name}_pe"] = _to_float(row.get("市盈率1"))
-            out[f"{index_name}_dividend_yield"] = _to_float(row.get("股息率1"))
-    except Exception:
-        pass
-    try:
-        # 乐咕乐股：市净率
-        for index_name, symbol in [("hs300", "沪深300"), ("sz50", "上证50")]:
-            df = ak.stock_index_pb_lg(symbol=symbol)
+            if row is not None:
+                pe = _to_float(row.get("滚动市盈率"))
+                if pe is not None:
+                    out[f"{index_name}_pe"] = pe
+                    out[f"{index_name}_pe_percentile_10y"] = _percentile_recent(df, "滚动市盈率", pe)
+        except Exception:
+            pass
+        try:
+            df = ak.stock_index_pb_lg(symbol=pe_symbol)
             row = _latest_row(df)
-            if row is None:
-                continue
-            out[f"{index_name}_pb"] = _to_float(row.get("市净率"))
-    except Exception:
-        pass
+            if row is not None:
+                pb = _to_float(row.get("市净率"))
+                if pb is not None:
+                    out[f"{index_name}_pb"] = pb
+                    out[f"{index_name}_pb_percentile_10y"] = _percentile_recent(df, "市净率", pb)
+        except Exception:
+            pass
+        try:
+            # 中证指数官网：股息率
+            df = ak.stock_zh_index_value_csindex(symbol=cs_symbol)
+            row = _latest_row(df)
+            if row is not None:
+                out[f"{index_name}_dividend_yield"] = _to_float(row.get("股息率1"))
+        except Exception:
+            pass
     return out
 
 
@@ -230,6 +256,12 @@ def fetch_market_sentiment() -> dict[str, Any]:
             df_dt = ak.stock_zt_pool_dtgc_em(date=date)
             if df_dt is not None and not df_dt.empty:
                 out["limit_down_count"] = len(df_dt)
+                if "所属行业" in df_dt.columns:
+                    sector_counts = df_dt["所属行业"].value_counts()
+                    out["sector_top_down"] = [
+                        {"name": str(k), "count": int(v)}
+                        for k, v in sector_counts.head(5).items()
+                    ]
                 break
         except Exception:
             continue
@@ -296,6 +328,37 @@ def fetch_repurchase_summary() -> dict[str, Any]:
             "repurchase_count_7d": count,
             "repurchase_amount_7d": total_amount,
             "date": end.strftime("%Y-%m-%d"),
+            "source": "akshare",
+        }
+    except Exception:
+        return {}
+
+
+def fetch_volume_change() -> dict[str, Any]:
+    """AKShare：沪深两市成交量环比（基于上证/深证指数成交量）。"""
+    ak = _import_akshare()
+    if ak is None:
+        return {}
+    try:
+        sh = ak.stock_zh_index_daily(symbol="sh000001")
+        sz = ak.stock_zh_index_daily(symbol="sz399001")
+        if sh is None or sz is None or len(sh) < 2 or len(sz) < 2:
+            return {}
+        # 取最近两个交易日
+        sh_last = sh.iloc[-1]
+        sh_prev = sh.iloc[-2]
+        sz_last = sz.iloc[-1]
+        sz_prev = sz.iloc[-2]
+        last_vol = _to_float(sh_last.get("volume")) or 0.0
+        prev_vol = _to_float(sh_prev.get("volume")) or 0.0
+        if "volume" in sh.columns and "volume" in sz.columns:
+            last_vol += _to_float(sz_last.get("volume")) or 0.0
+            prev_vol += _to_float(sz_prev.get("volume")) or 0.0
+        if prev_vol <= 0:
+            return {}
+        return {
+            "volume_change_pct": (last_vol / prev_vol - 1) * 100,
+            "date": str(sh_last.get("date", "")),
             "source": "akshare",
         }
     except Exception:

@@ -186,6 +186,13 @@ def _build_volume_indicators(result_map: dict[str, Any], tolerance: float) -> di
     indicators["a_market_volume"] = reconcile(
         "a_market_volume", "两市成交量", vol_candidates, unit="手", tolerance=tolerance
     )
+    vchg = result_map.get("akshare_volume_change") or {}
+    if vchg.get("volume_change_pct") is not None:
+        indicators["a_volume_change_pct"] = reconcile(
+            "a_volume_change_pct", "量能环比(成交量)",
+            [{"source": "akshare", "value": vchg["volume_change_pct"]}],
+            unit="%", tolerance=tolerance,
+        )
 
     breadth = result_map.get("eastmoney_breadth")
     if breadth:
@@ -262,7 +269,14 @@ def _build_buffett(
             "buffett", "巴菲特指标（估算）", value=ratio, unit="%",
             source="multpl+spx", sources=["multpl", "spx"],
             quality="low", timestamp="",
-            warnings=["估算值：标普500点位×市值系数÷美国GDP，非官方精确数据"],
+            raw={
+                "formula": "美股总市值估算 = 标普500点位 × 市值系数(8.3e9)；巴菲特指标 = 估算市值 ÷ 美国名义GDP × 100%",
+                "spx": spx_value,
+                "gdp_trillion": us_gdp_trillion,
+                "coefficient": coeff,
+                "market_cap_estimate": estimated_market_cap,
+            },
+            warnings=["估算值：标普500点位×市值系数÷美国GDP，非官方精确数据，口径为总市值/GDP"],
         )
     return Indicator("buffett", "巴菲特指标", unit="%", quality="unavailable")
 
@@ -373,9 +387,16 @@ def _build_enhanced_indicators(result_map: dict[str, Any], tolerance: float) -> 
                 "value": north["north_net"],
             })
     if north_candidates:
-        out["north_money"] = reconcile(
-            "north_money", "北向资金", north_candidates, unit="元", tolerance=tolerance,
-        )
+        nonzero = [c for c in north_candidates if c.get("value")]
+        if nonzero:
+            out["north_money"] = reconcile(
+                "north_money", "北向资金", north_candidates, unit="元", tolerance=tolerance,
+            )
+        else:
+            out["north_money"] = Indicator(
+                "north_money", "北向资金", unit="元", quality="unavailable",
+                warnings=["休市或数据源未提供有效北向资金，不以0元冒充"],
+            )
     else:
         out["north_money"] = Indicator("north_money", "北向资金", unit="元", quality="unavailable")
 
@@ -419,21 +440,20 @@ def _build_valuation_indicators(result_map: dict[str, Any], tolerance: float) ->
     out: dict[str, Indicator] = {}
     data = result_map.get("akshare_valuation") or {}
     mapping = [
-        ("hs300_pe", "沪深300市盈率", "pe", "%"),
+        ("hs300_pe", "沪深300市盈率", "pe", ""),
+        ("hs300_pe_percentile_10y", "沪深300 PE 10年分位", "hs300_pe_percentile_10y", "%"),
         ("hs300_pb", "沪深300市净率", "pb", ""),
+        ("hs300_pb_percentile_10y", "沪深300 PB 10年分位", "hs300_pb_percentile_10y", "%"),
         ("hs300_dividend_yield", "沪深300股息率", "dividend", "%"),
-        ("sz50_pe", "上证50市盈率", "pe", "%"),
+        ("sz50_pe", "上证50市盈率", "pe", ""),
+        ("sz50_pe_percentile_10y", "上证50 PE 10年分位", "sz50_pe_percentile_10y", "%"),
         ("sz50_pb", "上证50市净率", "pb", ""),
+        ("sz50_pb_percentile_10y", "上证50 PB 10年分位", "sz50_pb_percentile_10y", "%"),
         ("sz50_dividend_yield", "上证50股息率", "dividend", "%"),
     ]
     for key, name, kind, unit in mapping:
-        value = None
-        if kind == "pe":
-            value = data.get("hs300_pe") if key.startswith("hs300") else data.get("sz50_pe")
-        elif kind == "pb":
-            value = data.get("hs300_pb") if key.startswith("hs300") else data.get("sz50_pb")
-        elif kind == "dividend":
-            value = data.get("hs300_dividend_yield") if key.startswith("hs300") else data.get("sz50_dividend_yield")
+        data_key = key if kind.startswith(("hs300", "sz50")) else key
+        value = data.get(data_key)
         out[key] = reconcile(key, name, [{"source": "akshare", "value": value}] if value is not None else [], unit=unit, tolerance=tolerance)
     return out
 
@@ -459,6 +479,13 @@ def _build_sentiment_indicators(result_map: dict[str, Any], tolerance: float) ->
             "sector_top", "涨停板块分布", value=None, unit="",
             source="akshare", sources=["akshare"], quality="medium",
             raw={"top": sectors[:5]},
+        )
+    sectors_down = data.get("sector_top_down") or []
+    if sectors_down:
+        out["sector_top_down"] = Indicator(
+            "sector_top_down", "跌停板块分布", value=None, unit="",
+            source="akshare", sources=["akshare"], quality="medium",
+            raw={"top": sectors_down[:5]},
         )
     return out
 
@@ -529,6 +556,12 @@ def _build_institutional_indicators(result_map: dict[str, Any], tolerance: float
             [{"source": "akshare", "value": ipo["ipo_count_90d"]}],
             unit="只", tolerance=tolerance,
         )
+    if ipo.get("ipo_break_count") is not None:
+        out["ipo_break_count"] = reconcile(
+            "ipo_break_count", "新股破发数量",
+            [{"source": "akshare", "value": ipo["ipo_break_count"]}],
+            unit="只", tolerance=tolerance,
+        )
     if ipo.get("ipo_break_rate") is not None:
         out["ipo_break_rate"] = reconcile(
             "ipo_break_rate", "新股破发率(近似)",
@@ -573,6 +606,7 @@ def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
         "akshare_breaknet": lambda: akshare_adapter.fetch_break_net(),
         "akshare_newfund": lambda: akshare_adapter.fetch_new_funds(),
         "akshare_ipo": lambda: akshare_adapter.fetch_ipo_break_rate(),
+        "akshare_volume_change": lambda: akshare_adapter.fetch_volume_change(),
         "sina_cnh": lambda: sina.fetch_cnh(timeout=timeout),
         "multpl_gdp": lambda: multpl.fetch_us_gdp(),
     }
@@ -633,6 +667,20 @@ def fetch_snapshot(
         [{"source": "akshare", "value": akshare_bond.get("cn10y")}] if akshare_bond.get("cn10y") is not None else [],
         unit="%", tolerance=tolerance,
     )
+    indicators["cn2y"] = reconcile(
+        "cn2y", "中国2年期国债收益率",
+        [{"source": "akshare", "value": akshare_bond.get("cn2y")}] if akshare_bond.get("cn2y") is not None else [],
+        unit="%", tolerance=tolerance,
+    )
+    cn10 = indicators.get("cn10y")
+    cn2 = indicators.get("cn2y")
+    if cn10 and cn2 and cn10.value is not None and cn2.value is not None:
+        indicators["cn_yield_spread"] = Indicator(
+            key="cn_yield_spread", name="中国10Y-2Y期限利差",
+            value=cn10.value - cn2.value, unit="%",
+            source="akshare", sources=["akshare"], quality="medium",
+            warnings=["中国10年期国债收益率 - 中国2年期国债收益率"],
+        )
     indicators.update(_build_hk_indicators(result_map, tolerance))
     indicators.update(_build_valuation_indicators(result_map, tolerance))
 

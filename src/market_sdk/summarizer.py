@@ -100,6 +100,7 @@ class Summary:
         lines.append(f"两市成交额：{format_amount_cn(amt.value) if amt and amt.value is not None else '暂无数据'}")
         vol = ind.get("a_market_volume")
         lines.append(f"两市成交量：{format_amount_cn(vol.value) if vol and vol.value is not None else '暂无数据'}（手）")
+        lines.append(_line("量能环比(成交量)", ind.get("a_volume_change_pct"), "%"))
         up = ind.get("a_up_count")
         down = ind.get("a_down_count")
         if up and up.value is not None and down and down.value is not None:
@@ -121,21 +122,40 @@ class Summary:
                 else:
                     parts.append(f"{x.get('name')} {_pct(x.get('change_pct'))}")
             lines.append(f"领涨板块：{'、'.join(parts)}")
+        sector_down = ind.get("sector_top_down")
+        if sector_down and sector_down.raw.get("top"):
+            tops = sector_down.raw["top"][:4]
+            parts = []
+            for x in tops:
+                if x.get("count") is not None:
+                    parts.append(f"{x.get('name')}({x.get('count')})")
+                else:
+                    parts.append(f"{x.get('name')} {_pct(x.get('change_pct'))}")
+            lines.append(f"领跌板块：{'、'.join(parts)}")
 
         lines += ["", "【估值与债市】"]
         lines.append(_line("中国10年期国债收益率", ind.get("cn10y"), "%"))
+        lines.append(_line("中国2年期国债收益率", ind.get("cn2y"), "%"))
+        lines.append(_line("中国10Y-2Y期限利差", ind.get("cn_yield_spread"), "%"))
         lines.append(_line("美债 2Y", ind.get("us2y"), "%"))
         lines.append(_line("美债 10Y", ind.get("us10y"), "%"))
         lines.append(_line("美债 30Y", ind.get("us30y"), "%"))
         lines.append(_line("沪深300 PE", ind.get("hs300_pe"), ""))
+        lines.append(_line("沪深300 PE 10年分位", ind.get("hs300_pe_percentile_10y"), "%"))
         lines.append(_line("沪深300 PB", ind.get("hs300_pb"), ""))
+        lines.append(_line("沪深300 PB 10年分位", ind.get("hs300_pb_percentile_10y"), "%"))
         lines.append(_line("沪深300股息率", ind.get("hs300_dividend_yield"), "%"))
         lines.append(_line("沪深300股债性价比", ind.get("spread_hs300"), "%"))
         lines.append(_line("上证50 PE", ind.get("sz50_pe"), ""))
+        lines.append(_line("上证50 PE 10年分位", ind.get("sz50_pe_percentile_10y"), "%"))
         lines.append(_line("上证50 PB", ind.get("sz50_pb"), ""))
+        lines.append(_line("上证50 PB 10年分位", ind.get("sz50_pb_percentile_10y"), "%"))
         lines.append(_line("上证50股息率", ind.get("sz50_dividend_yield"), "%"))
         lines.append(_line("上证50股债性价比", ind.get("spread_sz50"), "%"))
-        lines.append(_line("巴菲特指标", ind.get("buffett"), "%"))
+        buff = ind.get("buffett")
+        lines.append(_line("巴菲特指标", buff, "%"))
+        if buff and buff.raw.get("formula"):
+            lines.append(f"  口径：{buff.raw['formula']}")
 
         lines += ["", "【全球市场】"]
         lines.append(_line("标普500", ind.get("us_spx"), " 点"))
@@ -151,7 +171,11 @@ class Summary:
         lines.append(_line("VIX", ind.get("vix"), " 点"))
 
         lines += ["", "【资金与机构动向】"]
-        lines.append(_line("北向资金", ind.get("north_money"), " 元"))
+        north = ind.get("north_money")
+        if north and north.value is None:
+            lines.append("北向资金：休市/最近有效数据缺失（不以0元冒充）")
+        else:
+            lines.append(_line("北向资金", north, " 元"))
         lines.append(_line("主力资金净流入", ind.get("main_flow"), " 元"))
         margin = ind.get("margin_finance_balance")
         if margin and margin.value is not None:
@@ -172,8 +196,12 @@ class Summary:
         lines.append(_line("新基金数量", ind.get("new_fund_total"), " 只"))
         lines.append(_line("本月新基金", ind.get("new_fund_month"), " 只"))
         lines.append(_line("近90日新股数量", ind.get("ipo_count_90d"), " 只"))
+        lines.append(_line("新股破发数量", ind.get("ipo_break_count"), " 只"))
         lines.append(_line("新股破发率(近似)", ind.get("ipo_break_rate"), "%"))
         lines.append(_line("新股首日平均涨幅", ind.get("ipo_avg_gain"), "%"))
+        ipo_count_ind = ind.get("ipo_count_90d")
+        if ipo_count_ind and ipo_count_ind.value is not None and ipo_count_ind.value < 20:
+            lines.append("⚠️ 新股样本不足20只，破发率仅作参考")
 
         lines += ["", "【数据质量】"]
         quality_counts: dict[str, int] = {}
