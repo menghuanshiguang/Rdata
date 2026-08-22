@@ -22,6 +22,7 @@ COMMODITY_MAP = {
     "hf_OIL": "brent",
     "hf_GC": "gold",
     "hf_CL": "wti",
+    "hf_CAD": "copper",
 }
 
 
@@ -112,3 +113,22 @@ def fetch_globals(timeout: float = 6) -> dict[str, dict[str, Any]]:
         }
 
     return out
+
+
+def fetch_cnh(timeout: float = 6) -> dict[str, Any]:
+    """新浪离岸人民币 USD/CNH。"""
+    resp = http_get(
+        "https://hq.sinajs.cn/list=fx_susdcnh",
+        headers={"Referer": "https://finance.sina.com.cn"},
+        timeout=timeout,
+    )
+    parsed = parse_vars(decode_response(resp))
+    parts = parsed.get("fx_susdcnh")
+    if not parts or len(parts) < 10:
+        return {}
+    return {
+        "price": _to_float(parts[1]),
+        "name": "离岸人民币",
+        "source": "sina",
+        "timestamp": parts[0] if parts else "",
+    }

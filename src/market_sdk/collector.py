@@ -10,7 +10,7 @@ from .cache import DailyCache
 from .config import DEFAULT_CONFIG, ensure_dirs, load_config
 from .models import Indicator, MarketSnapshot
 from .quality import reconcile, to_float
-from .sources import akshare_adapter, eastmoney, fred, sina, stooq, tencent, yahoo
+from .sources import akshare_adapter, eastmoney, fred, multpl, sina, stooq, tencent, yahoo
 
 A_INDEX_KEYS = {
     "sh000001": ("a_shanghai", "上证指数"),
@@ -234,21 +234,35 @@ def _build_bond_indicators(
     return out
 
 
-def _build_buffett(fred_data: Optional[dict], tolerance: float) -> Indicator:
-    if not fred_data:
-        return Indicator("buffett", "巴菲特指标", unit="%", quality="unavailable")
-    gdp = fred_data.get("gdp")
-    cap = fred_data.get("equity_market_cap")
-    gval = gdp.get("value") if gdp else None
-    cval = cap.get("value") if cap else None
-    if gval and cval and gval > 0:
-        ratio = cval / gval * 100
-        # 两个来源其实是同一FRED，无法多源校验，标记 medium
+def _build_buffett(
+    fred_data: Optional[dict],
+    spx_value: Optional[float],
+    us_gdp_trillion: Optional[float],
+    tolerance: float,
+    coeff: float = 8.3e9,
+) -> Indicator:
+    if fred_data:
+        gdp = fred_data.get("gdp")
+        cap = fred_data.get("equity_market_cap")
+        gval = gdp.get("value") if gdp else None
+        cval = cap.get("value") if cap else None
+        if gval and cval and gval > 0:
+            ratio = cval / gval * 100
+            return Indicator(
+                "buffett", "巴菲特指标", value=ratio, unit="%", source="fred",
+                sources=["fred"], quality="medium",
+                timestamp=gdp.get("date", ""),
+                warnings=["由 FRED GDP + 美股总市值计算，非多源验证"],
+            )
+    # 自定义估算：标普500点位 * 系数 ≈ 美股总市值，再除以美国名义GDP
+    if spx_value and us_gdp_trillion:
+        estimated_market_cap = spx_value * coeff
+        ratio = estimated_market_cap / (us_gdp_trillion * 1e12) * 100
         return Indicator(
-            "buffett", "巴菲特指标", value=ratio, unit="%", source="fred",
-            sources=["fred"], quality="medium",
-            timestamp=gdp.get("date", ""),
-            warnings=["由 FRED GDP + 美股总市值计算，非多源验证"],
+            "buffett", "巴菲特指标（估算）", value=ratio, unit="%",
+            source="multpl+spx", sources=["multpl", "spx"],
+            quality="low", timestamp="",
+            warnings=["估算值：标普500点位×市值系数÷美国GDP，非官方精确数据"],
         )
     return Indicator("buffett", "巴菲特指标", unit="%", quality="unavailable")
 
@@ -319,6 +333,31 @@ def _build_global_extra(result_map: dict[str, Any], tolerance: float) -> dict[st
                 "timestamp": item.get("timestamp", ""),
             })
     out["vix"] = reconcile("vix", "VIX恐慌指数", vix_candidates, unit="点", tolerance=tolerance)
+
+    # 铜（LME铜 / COMEX铜）
+    copper_candidates = []
+    for source_name, data_key in [("sina_global", "copper"), ("tencent_global", "copper"), ("yahoo_global", "HG=F")]:
+        data = result_map.get(source_name)
+        if not data:
+            continue
+        item = data.get(data_key)
+        if item and item.get("price") is not None:
+            copper_candidates.append({
+                "source": source_name.replace("_global", ""),
+                "value": item["price"],
+                "change_pct": item.get("change_pct"),
+                "timestamp": item.get("timestamp", ""),
+            })
+    out["copper"] = reconcile("copper", "铜价", copper_candidates, unit="美元", tolerance=tolerance)
+
+    # 离岸人民币 CNH
+    cnh_data = result_map.get("sina_cnh") or {}
+    if cnh_data.get("price") is not None:
+        out["cnh"] = reconcile(
+            "cnh", "离岸人民币USD/CNH",
+            [{"source": "sina", "value": cnh_data["price"]}],
+            unit="", tolerance=tolerance,
+        )
     return out
 
 
@@ -360,6 +399,119 @@ def _build_enhanced_indicators(result_map: dict[str, Any], tolerance: float) -> 
     return out
 
 
+def _build_hk_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
+    out: dict[str, Indicator] = {}
+    data = result_map.get("akshare_hk") or {}
+    for key, name in [("hsi", "恒生指数"), ("hstech", "恒生科技")]:
+        item = data.get(key)
+        if item and item.get("price") is not None:
+            out[key] = reconcile(
+                key, name,
+                [{"source": "akshare", "value": item["price"], "change_pct": item.get("change_pct")}],
+                unit="点", tolerance=tolerance,
+            )
+        else:
+            out[key] = Indicator(key=key, name=name, unit="点", quality="unavailable")
+    return out
+
+
+def _build_valuation_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
+    out: dict[str, Indicator] = {}
+    data = result_map.get("akshare_valuation") or {}
+    mapping = [
+        ("hs300_pe", "沪深300市盈率", "pe", "%"),
+        ("hs300_pb", "沪深300市净率", "pb", ""),
+        ("hs300_dividend_yield", "沪深300股息率", "dividend", "%"),
+        ("sz50_pe", "上证50市盈率", "pe", "%"),
+        ("sz50_pb", "上证50市净率", "pb", ""),
+        ("sz50_dividend_yield", "上证50股息率", "dividend", "%"),
+    ]
+    for key, name, kind, unit in mapping:
+        value = None
+        if kind == "pe":
+            value = data.get("hs300_pe") if key.startswith("hs300") else data.get("sz50_pe")
+        elif kind == "pb":
+            value = data.get("hs300_pb") if key.startswith("hs300") else data.get("sz50_pb")
+        elif kind == "dividend":
+            value = data.get("hs300_dividend_yield") if key.startswith("hs300") else data.get("sz50_dividend_yield")
+        out[key] = reconcile(key, name, [{"source": "akshare", "value": value}] if value is not None else [], unit=unit, tolerance=tolerance)
+    return out
+
+
+def _build_sentiment_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
+    out: dict[str, Indicator] = {}
+    data = result_map.get("akshare_sentiment") or {}
+    if data.get("limit_up_count") is not None:
+        out["limit_up_count"] = reconcile(
+            "limit_up_count", "涨停家数",
+            [{"source": "akshare", "value": data["limit_up_count"]}],
+            unit="家", tolerance=tolerance,
+        )
+    if data.get("limit_down_count") is not None:
+        out["limit_down_count"] = reconcile(
+            "limit_down_count", "跌停家数",
+            [{"source": "akshare", "value": data["limit_down_count"]}],
+            unit="家", tolerance=tolerance,
+        )
+    sectors = data.get("sector_top") or []
+    if sectors:
+        out["sector_top"] = Indicator(
+            "sector_top", "涨停板块分布", value=None, unit="",
+            source="akshare", sources=["akshare"], quality="medium",
+            raw={"top": sectors[:5]},
+        )
+    return out
+
+
+def _build_margin_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
+    out: dict[str, Indicator] = {}
+    data = result_map.get("akshare_margin") or {}
+    if data.get("margin_finance_balance") is not None:
+        out["margin_finance_balance"] = reconcile(
+            "margin_finance_balance", "融资余额",
+            [{"source": "akshare", "value": data["margin_finance_balance"]}],
+            unit="亿元", tolerance=tolerance,
+        )
+    if data.get("margin_security_balance") is not None:
+        out["margin_security_balance"] = reconcile(
+            "margin_security_balance", "融券余额",
+            [{"source": "akshare", "value": data["margin_security_balance"]}],
+            unit="亿元", tolerance=tolerance,
+        )
+    return out
+
+
+def _build_institutional_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
+    out: dict[str, Indicator] = {}
+    rep = result_map.get("akshare_repurchase") or {}
+    if rep.get("repurchase_count_7d") is not None:
+        out["repurchase_count_7d"] = reconcile(
+            "repurchase_count_7d", "近7日回购公司数",
+            [{"source": "akshare", "value": rep["repurchase_count_7d"]}],
+            unit="家", tolerance=tolerance,
+        )
+    if rep.get("repurchase_amount_7d") is not None:
+        out["repurchase_amount_7d"] = reconcile(
+            "repurchase_amount_7d", "近7日已回购金额",
+            [{"source": "akshare", "value": rep["repurchase_amount_7d"]}],
+            unit="元", tolerance=tolerance,
+        )
+    bn = result_map.get("akshare_breaknet") or {}
+    if bn.get("break_net_count") is not None:
+        out["break_net_count"] = reconcile(
+            "break_net_count", "破净股数量",
+            [{"source": "akshare", "value": bn["break_net_count"]}],
+            unit="只", tolerance=tolerance,
+        )
+    if bn.get("break_net_ratio") is not None:
+        out["break_net_ratio"] = reconcile(
+            "break_net_ratio", "破净股比例",
+            [{"source": "akshare", "value": bn["break_net_ratio"]}],
+            unit="%", tolerance=tolerance,
+        )
+    return out
+
+
 def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
     """并行执行所有数据源任务，返回 (result_map, source_status)。"""
     timeout = float(cfg.get("timeout", 6))
@@ -381,6 +533,14 @@ def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
         "akshare_bond": lambda: akshare_adapter.fetch_us_bond_yields(),
         "akshare_indices": lambda: akshare_adapter.fetch_a_indexes(),
         "akshare_enhanced": lambda: akshare_adapter.fetch_north_money(),
+        "akshare_hk": lambda: akshare_adapter.fetch_hk_index(),
+        "akshare_valuation": lambda: akshare_adapter.fetch_index_valuation(),
+        "akshare_margin": lambda: akshare_adapter.fetch_margin_balance(),
+        "akshare_sentiment": lambda: akshare_adapter.fetch_market_sentiment(),
+        "akshare_repurchase": lambda: akshare_adapter.fetch_repurchase_summary(),
+        "akshare_breaknet": lambda: akshare_adapter.fetch_break_net(),
+        "sina_cnh": lambda: sina.fetch_cnh(timeout=timeout),
+        "multpl_gdp": lambda: multpl.fetch_us_gdp(),
     }
 
     status: dict[str, Any] = {}
@@ -426,7 +586,39 @@ def fetch_snapshot(
     fred_data = result_map.get("fred_data")
     akshare_bond = result_map.get("akshare_bond") or {}
     indicators.update(_build_bond_indicators(fred_data, akshare_bond, tolerance))
-    indicators["buffett"] = _build_buffett(fred_data, tolerance)
+    spx_ind = indicators.get("us_spx")
+    us_gdp_data = result_map.get("multpl_gdp") or {}
+    indicators["buffett"] = _build_buffett(
+        fred_data,
+        spx_ind.value if spx_ind else None,
+        us_gdp_data.get("gdp_trillion") if us_gdp_data else None,
+        tolerance,
+    )
+    indicators["cn10y"] = reconcile(
+        "cn10y", "中国10年期国债收益率",
+        [{"source": "akshare", "value": akshare_bond.get("cn10y")}] if akshare_bond.get("cn10y") is not None else [],
+        unit="%", tolerance=tolerance,
+    )
+    indicators.update(_build_hk_indicators(result_map, tolerance))
+    indicators.update(_build_valuation_indicators(result_map, tolerance))
+
+    # 股息率 - 中国10Y国债 = 股债性价比（正值说明股息率高于国债利率）
+    cn10 = indicators.get("cn10y")
+    for div_key, spread_key, name in [
+        ("hs300_dividend_yield", "spread_hs300", "沪深300股息率-10Y国债"),
+        ("sz50_dividend_yield", "spread_sz50", "上证50股息率-10Y国债"),
+    ]:
+        div = indicators.get(div_key)
+        if cn10 and div and cn10.value is not None and div.value is not None:
+            indicators[spread_key] = Indicator(
+                key=spread_key, name=name, value=div.value - cn10.value,
+                unit="%", source="akshare", sources=["akshare"],
+                quality="medium", warnings=["股息率减去中国10年期国债收益率"],
+            )
+
+    indicators.update(_build_sentiment_indicators(result_map, tolerance))
+    indicators.update(_build_margin_indicators(result_map, tolerance))
+    indicators.update(_build_institutional_indicators(result_map, tolerance))
 
     if cfg.get("enable_enhanced", True):
         indicators.update(_build_enhanced_indicators(result_map, tolerance))

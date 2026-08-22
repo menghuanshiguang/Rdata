@@ -24,6 +24,7 @@ COMMODITY_MAP = {
     "hf_OIL": "brent",
     "hf_GC": "gold",
     "hf_CL": "wti",
+    "hf_CAD": "copper",
 }
 
 

@@ -19,6 +19,30 @@ def _pct(value: Optional[float]) -> str:
     return f"{sign}{value:.2f}%"
 
 
+def _market_status(date_str: str) -> str:
+    """简单判断：周末休市；工作日按时间显示交易中/已收盘。"""
+    from datetime import datetime
+    try:
+        dt = datetime.strptime(date_str, "%Y%m%d")
+    except Exception:
+        return "未知"
+    if dt.weekday() >= 5:
+        return "休市"
+    now = datetime.now()
+    if now.date() == dt.date():
+        t = now.time()
+        if t < datetime.now().replace(hour=9, minute=30, second=0).time():
+            return "休市"
+        if t <= datetime.now().replace(hour=11, minute=30, second=0).time():
+            return "交易中"
+        if t < datetime.now().replace(hour=13, minute=0, second=0).time():
+            return "午间休市"
+        if t <= datetime.now().replace(hour=15, minute=0, second=0).time():
+            return "交易中"
+        return "已收盘"
+    return "已收盘"
+
+
 def _line(name: str, indicator: Optional[Indicator], suffix: str = "") -> str:
     if indicator is None or indicator.value is None:
         return f"{name}：暂无数据"
@@ -54,9 +78,10 @@ class Summary:
     def to_text(self) -> str:
         s = self.snapshot
         ind = s.indicators
-        date_str = f"{s.date[:4]}-{s.date[4:6]}-{s.date[6:8]}"
+        date_str = f"{s.date[:4]}年{s.date[4:6]}月{s.date[6:8]}日"
+        status = _market_status(s.date)
         lines: list[str] = [
-            f"📅 今日（{date_str}）",
+            f"📅 今日（{date_str}）（{status}）",
             "",
             "【A股大盘】",
         ]
@@ -66,7 +91,11 @@ class Summary:
         lines.append(_line("沪深300", ind.get("a_hs300"), " 点"))
         lines.append(_line("科创50", ind.get("a_kc50"), " 点"))
 
-        lines += ["", "【市场量能】"]
+        lines += ["", "【港股】"]
+        lines.append(_line("恒生指数", ind.get("hsi"), " 点"))
+        lines.append(_line("恒生科技", ind.get("hstech"), " 点"))
+
+        lines += ["", "【市场量能与情绪】"]
         amt = ind.get("a_market_amount")
         lines.append(f"两市成交额：{format_amount_cn(amt.value) if amt and amt.value is not None else '暂无数据'}")
         vol = ind.get("a_market_volume")
@@ -77,31 +106,69 @@ class Summary:
             lines.append(f"上涨/下跌家数：{int(up.value)} / {int(down.value)}")
         else:
             lines.append("上涨/下跌家数：暂无数据")
+        lines.append(_line("涨停家数", ind.get("limit_up_count"), " 家"))
+        lines.append(_line("跌停家数", ind.get("limit_down_count"), " 家"))
+        lines.append(_line("破净股数量", ind.get("break_net_count"), " 只"))
+        lines.append(_line("破净股比例", ind.get("break_net_ratio"), "%"))
+
+        sector = ind.get("sector_top")
+        if sector and sector.raw.get("top"):
+            tops = sector.raw["top"][:4]
+            parts = []
+            for x in tops:
+                if x.get("count") is not None:
+                    parts.append(f"{x.get('name')}({x.get('count')})")
+                else:
+                    parts.append(f"{x.get('name')} {_pct(x.get('change_pct'))}")
+            lines.append(f"领涨板块：{'、'.join(parts)}")
+
+        lines += ["", "【估值与债市】"]
+        lines.append(_line("中国10年期国债收益率", ind.get("cn10y"), "%"))
+        lines.append(_line("美债 2Y", ind.get("us2y"), "%"))
+        lines.append(_line("美债 10Y", ind.get("us10y"), "%"))
+        lines.append(_line("美债 30Y", ind.get("us30y"), "%"))
+        lines.append(_line("沪深300 PE", ind.get("hs300_pe"), ""))
+        lines.append(_line("沪深300 PB", ind.get("hs300_pb"), ""))
+        lines.append(_line("沪深300股息率", ind.get("hs300_dividend_yield"), "%"))
+        lines.append(_line("沪深300股债性价比", ind.get("spread_hs300"), "%"))
+        lines.append(_line("上证50 PE", ind.get("sz50_pe"), ""))
+        lines.append(_line("上证50 PB", ind.get("sz50_pb"), ""))
+        lines.append(_line("上证50股息率", ind.get("sz50_dividend_yield"), "%"))
+        lines.append(_line("上证50股债性价比", ind.get("spread_sz50"), "%"))
+        lines.append(_line("巴菲特指标", ind.get("buffett"), "%"))
 
         lines += ["", "【全球市场】"]
         lines.append(_line("标普500", ind.get("us_spx"), " 点"))
         lines.append(_line("纳斯达克", ind.get("us_nasdaq"), " 点"))
         lines.append(_line("道琼斯", ind.get("us_dow"), " 点"))
 
-        lines += ["", "【债市与商品】"]
-        lines.append(_line("美债 2Y", ind.get("us2y"), "%"))
-        lines.append(_line("美债 10Y", ind.get("us10y"), "%"))
-        lines.append(_line("美债 30Y", ind.get("us30y"), "%"))
+        lines += ["", "【商品与汇率】"]
         lines.append(_line("布伦特原油", ind.get("brent"), " 美元/桶"))
-        lines.append(_line("巴菲特指标", ind.get("buffett"), "%"))
-
-        lines += ["", "【增强数据】"]
-        lines.append(_line("北向资金", ind.get("north_money"), " 元"))
-        lines.append(_line("主力资金净流入", ind.get("main_flow"), " 元"))
-        lines.append(_line("美元指数", ind.get("dollar_index"), " 点"))
+        lines.append(_line("铜价", ind.get("copper"), " 美元"))
         lines.append(_line("黄金", ind.get("gold"), " 美元/盎司"))
+        lines.append(_line("美元指数", ind.get("dollar_index"), " 点"))
+        lines.append(_line("离岸人民币", ind.get("cnh"), ""))
         lines.append(_line("VIX", ind.get("vix"), " 点"))
 
-        sector = ind.get("sector_top")
-        if sector and sector.raw.get("top"):
-            tops = sector.raw["top"][:3]
-            tex = "、".join(f"{x.get('name')} {_pct(x.get('change_pct'))}" for x in tops)
-            lines.append(f"行业板块：{tex}")
+        lines += ["", "【资金与机构动向】"]
+        lines.append(_line("北向资金", ind.get("north_money"), " 元"))
+        lines.append(_line("主力资金净流入", ind.get("main_flow"), " 元"))
+        margin = ind.get("margin_finance_balance")
+        if margin and margin.value is not None:
+            lines.append(f"融资余额：{margin.value:.2f} 亿元")
+        else:
+            lines.append("融资余额：暂无数据")
+        sec = ind.get("margin_security_balance")
+        if sec and sec.value is not None:
+            lines.append(f"融券余额：{sec.value:.2f} 亿元")
+        else:
+            lines.append("融券余额：暂无数据")
+        lines.append(_line("近7日回购公司数", ind.get("repurchase_count_7d"), " 家"))
+        rep = ind.get("repurchase_amount_7d")
+        if rep and rep.value is not None:
+            lines.append(f"近7日已回购金额：{format_amount_cn(rep.value)}")
+        else:
+            lines.append("近7日已回购金额：暂无数据")
 
         lines += ["", "【数据质量】"]
         quality_counts: dict[str, int] = {}
