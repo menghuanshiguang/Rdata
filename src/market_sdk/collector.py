@@ -10,7 +10,7 @@ from .cache import DailyCache
 from .config import DEFAULT_CONFIG, ensure_dirs, load_config
 from .models import Indicator, MarketSnapshot
 from .quality import reconcile, to_float
-from .sources import eastmoney, fred, sina, stooq, tencent, yahoo
+from .sources import akshare_adapter, eastmoney, fred, sina, stooq, tencent, yahoo
 
 A_INDEX_KEYS = {
     "sh000001": ("a_shanghai", "上证指数"),
@@ -202,24 +202,33 @@ def _build_volume_indicators(result_map: dict[str, Any], tolerance: float) -> di
     return indicators
 
 
-def _build_bond_indicators(fred_data: Optional[dict], tolerance: float) -> dict[str, Indicator]:
+def _build_bond_indicators(
+    fred_data: Optional[dict],
+    akshare_data: Optional[dict],
+    tolerance: float,
+) -> dict[str, Indicator]:
     out: dict[str, Indicator] = {}
     mapping = {
-        "dgs2": ("us2y", "美债2Y"),
-        "dgs10": ("us10y", "美债10Y"),
-        "dgs30": ("us30y", "美债30Y"),
+        "dgs2": ("akshare", "us2y", "美债2Y"),
+        "dgs10": ("akshare", "us10y", "美债10Y"),
+        "dgs30": ("akshare", "us30y", "美债30Y"),
     }
-    if not fred_data:
-        for key, (k, name) in mapping.items():
-            out[k] = Indicator(key=k, name=name, unit="%", quality="unavailable")
+    if not fred_data and not akshare_data:
+        for key, (_, _, name) in mapping.items():
+            out[key] = Indicator(key=key, name=name, unit="%", quality="unavailable")
         return out
-    for key, (k, name) in mapping.items():
-        row = fred_data.get(key)
-        value = row.get("value") if row else None
-        out[k] = reconcile(
-            k, name, [{"source": "fred", "value": value}] if value is not None else [],
-            unit="%", tolerance=tolerance,
-        )
+    for key, (ak_key, out_key, name) in mapping.items():
+        candidates: list[dict[str, Any]] = []
+        if fred_data:
+            row = fred_data.get(key)
+            value = row.get("value") if row else None
+            if value is not None:
+                candidates.append({"source": "fred", "value": value})
+        if akshare_data:
+            ak_value = akshare_data.get(ak_key)
+            if ak_value is not None:
+                candidates.append({"source": "akshare", "value": ak_value})
+        out[out_key] = reconcile(out_key, name, candidates, unit="%", tolerance=tolerance)
     return out
 
 
@@ -362,6 +371,7 @@ def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
             timeout=timeout,
         ),
         "fred_data": lambda: _fred_latest_all(timeout=timeout),
+        "akshare_bond": lambda: akshare_adapter.fetch_us_bond_yields(),
     }
 
     status: dict[str, Any] = {}
@@ -405,7 +415,8 @@ def fetch_snapshot(
     indicators.update(_build_global_extra(result_map, tolerance))
 
     fred_data = result_map.get("fred_data")
-    indicators.update(_build_bond_indicators(fred_data, tolerance))
+    akshare_bond = result_map.get("akshare_bond") or {}
+    indicators.update(_build_bond_indicators(fred_data, akshare_bond, tolerance))
     indicators["buffett"] = _build_buffett(fred_data, tolerance)
 
     if cfg.get("enable_enhanced", True):
