@@ -11,11 +11,9 @@ requires-python = ">=3.10"
 authors = [{ name = "Rdata" }]
 dependencies = [
     "requests>=2.28",
-    "openpyxl>=3.1"
+    "openpyxl>=3.1",
+    "akshare>=1.12"
 ]
-
-[project.optional-dependencies]
-akshare = ["akshare>=1.12"]
 
 [project.scripts]
 market = "market_sdk.cli:main"

@@ -108,6 +108,8 @@ def _reconcile_quotes(
                 item = data.get(src_key)
             elif source_name == "tencent_global":
                 item = data.get(src_key)
+            elif source_name == "akshare_indices":
+                item = data.get(src_key)
             elif source_name == "yahoo_global":
                 yahoo_key = {
                     "us_dji": "^DJI",
@@ -128,7 +130,7 @@ def _reconcile_quotes(
 
 
 def _build_a_index_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
-    source_keys = ["eastmoney_indices", "sina_indices", "tencent_indices"]
+    source_keys = ["eastmoney_indices", "sina_indices", "tencent_indices", "akshare_indices"]
     return _reconcile_quotes(result_map, source_keys, A_INDEX_KEYS, tolerance)
 
 
@@ -209,9 +211,9 @@ def _build_bond_indicators(
 ) -> dict[str, Indicator]:
     out: dict[str, Indicator] = {}
     mapping = {
-        "dgs2": ("akshare", "us2y", "美债2Y"),
-        "dgs10": ("akshare", "us10y", "美债10Y"),
-        "dgs30": ("akshare", "us30y", "美债30Y"),
+        "dgs2": ("us2y", "us2y", "美债2Y"),
+        "dgs10": ("us10y", "us10y", "美债10Y"),
+        "dgs30": ("us30y", "us30y", "美债30Y"),
     }
     if not fred_data and not akshare_data:
         for key, (_, _, name) in mapping.items():
@@ -323,12 +325,17 @@ def _build_global_extra(result_map: dict[str, Any], tolerance: float) -> dict[st
 def _build_enhanced_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
     out: dict[str, Indicator] = {}
 
-    north = result_map.get("eastmoney_north")
-    if north and north.get("north_net") is not None:
+    north_candidates: list[dict[str, Any]] = []
+    for source_name in ("eastmoney_north", "akshare_enhanced"):
+        north = result_map.get(source_name)
+        if north and north.get("north_net") is not None:
+            north_candidates.append({
+                "source": "akshare" if source_name == "akshare_enhanced" else "eastmoney",
+                "value": north["north_net"],
+            })
+    if north_candidates:
         out["north_money"] = reconcile(
-            "north_money", "北向资金",
-            [{"source": "eastmoney", "value": north["north_net"]}],
-            unit="元", tolerance=tolerance,
+            "north_money", "北向资金", north_candidates, unit="元", tolerance=tolerance,
         )
     else:
         out["north_money"] = Indicator("north_money", "北向资金", unit="元", quality="unavailable")
@@ -372,6 +379,8 @@ def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
         ),
         "fred_data": lambda: _fred_latest_all(timeout=timeout),
         "akshare_bond": lambda: akshare_adapter.fetch_us_bond_yields(),
+        "akshare_indices": lambda: akshare_adapter.fetch_a_indexes(),
+        "akshare_enhanced": lambda: akshare_adapter.fetch_north_money(),
     }
 
     status: dict[str, Any] = {}
