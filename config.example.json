@@ -1,0 +1,15 @@
+{
+  "cache_dir": ".cache",
+  "output_dir": "output",
+  "timezone": "Asia/Shanghai",
+  "timeout": 6,
+  "max_workers": 8,
+  "time_budget_seconds": 15,
+  "enable_enhanced": true,
+  "tolerance": 0.005,
+  "sources": {
+    "china": ["eastmoney", "sina", "tencent"],
+    "global": ["sina", "tencent", "yahoo"],
+    "macro": ["fred"]
+  }
+}
