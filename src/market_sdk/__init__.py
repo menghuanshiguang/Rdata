@@ -3,6 +3,10 @@
 from .collector import fetch_daily_summary, fetch_snapshot
 from .models import Indicator, MarketSnapshot
 from .summarizer import Summary
+from .sources.tencent import fetch_quotes
+from .sources.tencent_kline import fetch_kline, fetch_minute
+from .sources.eastmoney_fund import fetch_fund_nav, fetch_fund_history, search_fund
+from .analysis import macd_by_code, scan_volume_low_price
 
 __all__ = [
     "fetch_daily_summary",
@@ -10,6 +14,14 @@ __all__ = [
     "Indicator",
     "MarketSnapshot",
     "Summary",
+    "fetch_quotes",
+    "fetch_kline",
+    "fetch_minute",
+    "fetch_fund_nav",
+    "fetch_fund_history",
+    "search_fund",
+    "macd_by_code",
+    "scan_volume_low_price",
 ]
 
-__version__ = "0.1.0"
+__version__ = "0.2.0"
