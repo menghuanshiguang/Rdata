@@ -72,6 +72,34 @@ def fetch_indices(codes: Optional[list[str]] = None,
     return out
 
 
+def fetch_quotes(codes: list[str], timeout: float = 8) -> dict[str, dict[str, Any]]:
+    """任意代码实时行情(个股/ETF/港股/指数), 自动添加 sh/sz 前缀。"""
+    from .tencent_kline import normalize_code
+    syms = [normalize_code(c) for c in codes]
+    url = "https://qt.gtimg.cn/q=" + ",".join(syms)
+    resp = http_get(url, headers={"Referer": "https://gu.qq.com"}, timeout=timeout)
+    text = decode_response(resp, "gbk")
+
+    out: dict[str, dict[str, Any]] = {}
+    for line in text.split(";"):
+        code, fields = _parse_tencent_line(line)
+        if not code or len(fields) < 38:
+            continue
+        out[code] = {
+            "name": fields[1],
+            "price": _to_float(fields[3]),
+            "prev_close": _to_float(fields[4]),
+            "open": _to_float(fields[5]),
+            "high": _to_float(fields[33]) if len(fields) > 33 else None,
+            "low": _to_float(fields[34]) if len(fields) > 34 else None,
+            "volume": _to_float(fields[36]) if len(fields) > 36 else None,
+            "change_pct": _to_float(fields[32]) if len(fields) > 32 else None,
+            "source": "tencent",
+            "timestamp": fields[30] if len(fields) > 30 else "",
+        }
+    return out
+
+
 def fetch_globals(timeout: float = 6) -> dict[str, dict[str, Any]]:
     codes = list(GLOBAL_SYMBOL_MAP.keys()) + list(COMMODITY_MAP.keys())
     url = "https://qt.gtimg.cn/q=" + ",".join(codes)
