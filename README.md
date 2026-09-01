@@ -36,15 +36,35 @@ market fetch --all
 market summary
 ```
 
+## 个股/ETF 级数据命令 (v0.2 新增)
+
+```bash
+market quote 512480 006810 hkHSI        # 实时行情(多只,自动识别sh/sz/hk)
+market quote 512480 hkHSI --json        # 输出JSON
+market kline sz159530 --period month    # K线 day/week/month
+market kline sh513180 --n 300           # 自定义长度
+market minute sh513180 --interval m30   # 分钟K线 m5/m15/m30/m60
+market fund 006810                      # 基金最新净值(东财API,风控时自动回退)
+market fund-history 006810 --n 30       # 基金历史净值
+market fund-search 动漫游戏 --limit 5   # 基金关键词搜索
+market macd sh512200 --period month     # MACD(DIF/DEA/HIST+状态判断)
+market scan                             # 地量地价扫描(36只ETF打分排序)
+```
+
 ## Python 调用
 
 ```python
-from market_sdk import fetch_daily_summary
+from market_sdk import fetch_daily_summary, fetch_quotes, fetch_kline, macd_by_code, scan_volume_low_price
 
 summary = fetch_daily_summary()
 print(summary.to_text())
 summary.save_json("output/summary.json")
 summary.save_excel("output/report.xlsx")
+
+quotes = fetch_quotes(["512480", "hkHSI"])       # 实时行情
+kline = fetch_kline("sz159530", period="month")  # 月K线
+macd = macd_by_code("sh512200", period="month")  # 月线MACD
+top = scan_volume_low_price(n=12)                # 地量地价Top12
 ```
 
 ## 当前指标
