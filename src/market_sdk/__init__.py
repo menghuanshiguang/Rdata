@@ -7,6 +7,7 @@ from .sources.tencent import fetch_quotes
 from .sources.tencent_kline import fetch_kline, fetch_minute
 from .sources.eastmoney_fund import fetch_fund_nav, fetch_fund_history, search_fund
 from .analysis import macd_by_code, scan_volume_low_price
+from .sources.daxiao_package import fetch_daxiao_package
 
 __all__ = [
     "fetch_daily_summary",
@@ -22,6 +23,7 @@ __all__ = [
     "search_fund",
     "macd_by_code",
     "scan_volume_low_price",
+    "fetch_daxiao_package",
 ]
 
 __version__ = "0.2.0"
