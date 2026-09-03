@@ -12,6 +12,7 @@ from .sources.tencent import fetch_quotes
 from .sources.tencent_kline import fetch_kline, fetch_minute
 from .sources.eastmoney_fund import fetch_fund_nav, fetch_fund_history, search_fund
 from .analysis import macd_by_code, scan_volume_low_price
+from .sources.daxiao_package import fetch_daxiao_package, render_package
 
 
 def _date_text(date: str) -> str:
@@ -68,6 +69,9 @@ def build_parser() -> argparse.ArgumentParser:
 
     scan_p = sub.add_parser("scan", help="地量地价扫描(全市场ETF)")
     scan_p.add_argument("--n", type=int, default=12)
+
+    daxiao_p = sub.add_parser("daxiao", help="大霄策略定级数据包(美股/日韩/VIX/油价/金价/恒指/沪指)")
+    daxiao_p.add_argument("--json", action="store_true")
 
     return parser
 
@@ -143,6 +147,13 @@ def main(argv: list[str] | None = None) -> int:
         for r in rows:
             print(f"{r['name']:<10}{r['price']:>8}{r['vol_pct']:>6.0f}%{r['dist_high']:>7.0f}%"
                   f"{r['vol20_amp']:>9.1f}%{'Y' if r['near_low'] else 'N':>6}")
+        return 0
+    if args.command == "daxiao":
+        pkg = fetch_daxiao_package()
+        if args.json:
+            print(json.dumps(pkg, ensure_ascii=False, indent=1))
+        else:
+            print(render_package(pkg))
         return 0
 
     output_dir = Path(args.output) if args.output else Path(cfg.get("output_dir", "output"))
