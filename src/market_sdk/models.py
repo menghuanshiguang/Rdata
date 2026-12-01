@@ -19,6 +19,15 @@ class Indicator:
     timestamp: str = ""
     raw: dict[str, Any] = field(default_factory=dict)
     warnings: list[str] = field(default_factory=list)
+    #: 这个值是怎么来的，只有三种：live=本次实时取到 ｜ source=源端给了数据日期
+    #: ｜ unknown=来自缓存或跨日回退但不知道日期。"不知道"一律 usable=False。
+    date_source: str = "live"
+    #: 数据本身的日期（来自源），不是采集时间。判不出来就留空。
+    as_of: str = ""
+    #: 距今多少天；as_of 判不出 → None（= 不知道新旧，不许当可用）。
+    age_days: Optional[float] = None
+    #: 下游唯一允许读的开关。usable 为假时 value 里的数字只供人看。
+    usable: bool = False
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -33,11 +42,17 @@ class Indicator:
             "timestamp": self.timestamp,
             "raw": self.raw,
             "warnings": self.warnings,
+            "date_source": self.date_source,
+            "as_of": self.as_of,
+            "age_days": self.age_days,
+            "usable": self.usable,
         }
 
     @classmethod
     def from_dict(cls, data: dict[str, Any]) -> "Indicator":
-        return cls(**data)
+        # 旧归档（没有 as_of/age_days/usable）也要能读回来，多余的键忽略。
+        known = set(cls.__dataclass_fields__)
+        return cls(**{k: v for k, v in data.items() if k in known})
 
 
 @dataclass

@@ -44,13 +44,21 @@ def _market_status(date_str: str) -> str:
 
 
 def _line(name: str, indicator: Optional[Indicator], suffix: str = "") -> str:
+    if indicator is not None and indicator.quality == "conflict" and indicator.value is None:
+        n = len((indicator.raw or {}).get("candidates") or [])
+        return f"{name}：数据冲突（{n} 个源不一致，不给值）"
     if indicator is None or indicator.value is None:
         return f"{name}：暂无数据"
-    value = _num(indicator.value)
+    # 金额类（元）用万/亿缩写，别印成 -15045853156.00 元；后缀自己带亿/万亿，不再拼单位
+    if "元" in (suffix or ""):
+        value, suffix = format_amount_cn(indicator.value), "元"
+    else:
+        value = _num(indicator.value)
     pct = _pct(indicator.change_pct)
     warn = ""
     if indicator.quality == "stale":
-        warn = "（缓存数据）"
+        age = f"，{int(indicator.age_days)} 天前" if indicator.age_days is not None else ""
+        warn = f"（数据过期{age}）"
     elif indicator.quality == "conflict":
         warn = "（冲突）"
     elif indicator.quality == "unavailable":
@@ -176,8 +184,12 @@ class Summary:
         if north and north.value is None:
             lines.append("北向资金：暂无有效数据（不以0元冒充）")
         elif north and north.value is not None:
-            date_note = f"（最近有效 {north.timestamp}）" if north.timestamp else ""
-            lines.append(f"北向资金：{north.value:.2f} 亿元{date_note}")
+            # value 现在统一是元（adapter 把亿元折成元），别再用「亿元」写死格式。
+            note = ""
+            if north.date_source == "source" and north.as_of:
+                note = (f"（数据日期 {north.as_of}，{int(north.age_days)} 天前，"
+                        f"{'不可用' if not north.usable else '可用'}）")
+            lines.append(f"北向资金：{format_amount_cn(north.value)}元{note}")
         lines.append(_line("主力资金净流入", ind.get("main_flow"), " 元"))
         margin = ind.get("margin_finance_balance")
         if margin and margin.value is not None:

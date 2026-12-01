@@ -13,6 +13,8 @@ DEFAULT_CONFIG: dict[str, Any] = {
     "max_workers": 8,
     "time_budget_seconds": 15,
     "enable_enhanced": True,
+    #: 数据日期距今超过这么多天就判 stale、usable=False（不复用旧数据喂信号）
+    "max_age_days": 3,
     "tolerance": 0.005,
     "sources": {
         "china": ["eastmoney", "sina", "tencent"],

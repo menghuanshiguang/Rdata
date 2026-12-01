@@ -1,10 +1,94 @@
 from __future__ import annotations
 
+import datetime as _dt
 import math
 import statistics
 from typing import Any, Iterable, Optional
 
 from .models import Indicator
+
+#: 数据超过这么多天就判 stale（config 的 max_age_days 可覆盖）。
+DEFAULT_MAX_AGE_DAYS: float = 3
+
+#: 源给的时间格式五花八门，这里能认出几种就认几种；认不出就返回 None（= 不知道新旧）。
+_AS_OF_FORMATS = ("%Y-%m-%d", "%Y/%m/%d %H:%M:%S", "%Y/%m/%d", "%Y%m%d", "%Y-%m", "%Y")
+
+
+def parse_as_of(raw: Any) -> Optional[_dt.date]:
+    """把源给的日期串解析成 date；解析不出返回 None。"""
+    s = str(raw or "").strip()
+    if not s:
+        return None
+    for fmt in _AS_OF_FORMATS:
+        try:
+            return _dt.datetime.strptime(s, fmt).date()
+        except ValueError:
+            continue
+    m = s[:10].replace("/", "-")
+    try:
+        return _dt.datetime.strptime(m, "%Y-%m-%d").date()
+    except ValueError:
+        return None
+
+
+def finalize(ind: Indicator, max_age_days: float = DEFAULT_MAX_AGE_DAYS,
+             today: Optional[_dt.date] = None, date_source: str = "",
+             as_of: str = "") -> Indicator:
+    """算 as_of / age_days / usable（督查 2026-12-01 定的口径）。
+
+    date_source 三选一：
+      live    本次实时取到的（行情类都是这种）→ as_of=""、age_days=0
+      source  源端明确给了数据日期 → age_days=今天-as_of，超阈值 → quality="stale"
+      unknown 来自缓存或跨日回退但不知道日期 → age_days=None，一律不可用
+
+    usable = value 不是 None 且 quality ∈ {high, medium}
+             且（live 或（source 且 age_days 不为 None 且未超阈值））
+    conflict / unavailable / stale 一律 usable=False；value 里留数字只供人看。
+    """
+    today = today or _dt.date.today()
+    ds = (date_source or ind.date_source or "live").strip() or "live"
+    if ds not in ("live", "source", "unknown"):
+        ds = "unknown"
+    ind.date_source = ds
+
+    if ds == "live":
+        ind.as_of = ""
+        ind.age_days = 0.0
+    else:
+        d = parse_as_of(as_of or ind.as_of or ind.timestamp)
+        if d is None:
+            ind.as_of = ""
+            ind.age_days = None
+            if ds == "source":
+                # 自称 source 却给不出日期，等于不知道 —— 降成 unknown 别硬装知道
+                ind.date_source = ds = "unknown"
+                note = "源端没给出数据日期，无法判断新旧"
+                if note not in ind.warnings:
+                    ind.warnings.append(note)
+        else:
+            ind.as_of = d.isoformat()
+            ind.age_days = float((today - d).days)
+            if ds == "source" and ind.age_days > max_age_days and ind.quality in ("high", "medium"):
+                ind.quality = "stale"
+                note = (f"数据日期 {ind.as_of}，距今 {int(ind.age_days)} 天，"
+                        f"超过 {max_age_days} 天阈值")
+                if note not in ind.warnings:
+                    ind.warnings.append(note)
+
+    fresh = (ds == "live"
+             or (ds == "source" and ind.age_days is not None and ind.age_days <= max_age_days))
+    ind.usable = bool(ind.value is not None
+                      and ind.quality in ("high", "medium")
+                      and fresh)
+    return ind
+
+
+def apply_freshness(indicators: dict[str, Indicator], max_age_days: float = DEFAULT_MAX_AGE_DAYS,
+                    today: Optional[_dt.date] = None) -> dict[str, Indicator]:
+    """对整张表跑一遍 finalize（含手工构造、没走 reconcile 的指标）。"""
+    for ind in indicators.values():
+        finalize(ind, max_age_days=max_age_days, today=today)
+    return indicators
 
 
 def to_float(value: Any) -> Optional[float]:
@@ -32,6 +116,10 @@ def reconcile(
     tolerance: float = 0.005,
     min_abs_tolerance: float = 0.01,
     single_quality: str = "medium",
+    max_age_days: float = DEFAULT_MAX_AGE_DAYS,
+    as_of: str = "",
+    date_source: str = "live",
+    today: Optional[_dt.date] = None,
 ) -> Indicator:
     """多源调和：合并多个数据源结果并生成置信度。
 
@@ -54,8 +142,10 @@ def reconcile(
         )
 
     if not items:
-        return Indicator(key=key, name=name, unit=unit, quality="unavailable",
-                         warnings=["所有数据源均无有效数据"])
+        ind = Indicator(key=key, name=name, unit=unit, quality="unavailable",
+                        warnings=["所有数据源均无有效数据"])
+        return finalize(ind, max_age_days=max_age_days, today=today,
+                        date_source=date_source, as_of=as_of)
 
     sources = [i["source"] for i in items]
     values = [i["value"] for i in items]
@@ -63,7 +153,7 @@ def reconcile(
 
     if len(items) == 1:
         it = items[0]
-        return Indicator(
+        ind = Indicator(
             key=key,
             name=name,
             value=it["value"],
@@ -76,6 +166,8 @@ def reconcile(
             raw=it["raw"],
             warnings=["单源数据，未经过多源交叉确认"],
         )
+        return finalize(ind, max_age_days=max_age_days, today=today,
+                        date_source=date_source, as_of=as_of)
 
     # 多个源：先找最大一致组
     # 简单策略：如果所有值与中位数偏差小于容差 -> high
@@ -94,7 +186,7 @@ def reconcile(
                 f"多源不一致，采用 {len(close)}/{len(items)} 个源的共识值；"
                 f"忽略 {', '.join(i['source'] for i in items if i not in close)}"
             )
-        return Indicator(
+        ind = Indicator(
             key=key,
             name=name,
             value=final_value,
@@ -107,9 +199,13 @@ def reconcile(
             raw={"candidates": items, "median": final_value},
             warnings=warnings,
         )
+        return finalize(ind, max_age_days=max_age_days, today=today,
+                        date_source=date_source, as_of=as_of)
 
-    # 没有形成一致组：冲突
-    return Indicator(
+    # 没有形成一致组：冲突。值仍留中位数**只供人看**，但 usable 必为 False ——
+    # 下游只许读 usable，读裸 value 就是把冲突吞掉（2026-12-01 的 vix 就是这样漏出去的）。
+    # 各源候选留在 raw.candidates 里，人工判断时能看到到底哪几个源、差多少。
+    ind = Indicator(
         key=key,
         name=name,
         value=median,
@@ -120,8 +216,10 @@ def reconcile(
         quality="conflict",
         timestamp="",
         raw={"candidates": items, "median": median},
-        warnings=["多源数据冲突，当前值为中位数，请人工确认"],
+        warnings=[f"多源数据冲突（{len(items)} 个源），value 仅展示中位数，不可用于计算"],
     )
+    return finalize(ind, max_age_days=max_age_days, today=today,
+                        date_source=date_source, as_of=as_of)
 
 
 def format_num(value: Optional[float], unit: str = "", digits: int = 2) -> str:
