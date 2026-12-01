@@ -1,6 +1,6 @@
 import unittest
 
-from market_sdk.quality import reconcile, format_amount_cn
+from market_sdk.quality import derive, reconcile, format_amount_cn
 from market_sdk.models import MarketSnapshot, Indicator
 from market_sdk.summarizer import Summary
 
@@ -149,6 +149,27 @@ class TestFreshness(unittest.TestCase):
         self.assertEqual(ind.date_source, "live")
         self.assertEqual(ind.as_of, "")
         self.assertFalse(ind.usable)      # 没算过就是不可用，不假设
+
+    def test_derived_inherits_stale_from_inputs(self):
+        """派生值不得比来源更新：stale 的国债收益率算出的利差也得不可用。"""
+        bond = self._one(candidates=[{"source": "akshare", "value": 2.1,
+                                      "timestamp": "2026-04-08"}],
+                         unit="%", date_source="source")
+        self.assertEqual(bond.quality, "stale")
+        spread = derive([bond, bond], "spread", "利差", value=0.3, unit="%")
+        self.assertEqual(spread.date_source, "source")
+        self.assertEqual(spread.as_of, "2026-04-08")
+        self.assertEqual(spread.quality, "stale")
+        self.assertFalse(spread.usable)
+
+    def test_derived_from_live_inputs_is_usable(self):
+        """输入都是 live 时派生值照常可用，别把整条链判死。"""
+        a = self._one(candidates=[{"source": "akshare", "value": 2.1}])
+        b = self._one(candidates=[{"source": "akshare", "value": 1.8}])
+        spread = derive([a, b], "spread", "利差", value=0.3, unit="%")
+        self.assertEqual(spread.date_source, "live")
+        self.assertEqual(spread.quality, "medium")   # 派生不算交叉验证
+        self.assertTrue(spread.usable)
 
 
 if __name__ == "__main__":

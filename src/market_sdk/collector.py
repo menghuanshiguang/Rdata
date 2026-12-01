@@ -9,8 +9,8 @@ from typing import Any, Callable, Optional
 from .cache import DailyCache
 from .config import DEFAULT_CONFIG, ensure_dirs, load_config
 from .models import Indicator, MarketSnapshot
-from .quality import (DEFAULT_MAX_AGE_DAYS, apply_freshness, finalize, parse_as_of,
-                      reconcile, to_float)
+from .quality import (DEFAULT_MAX_AGE_DAYS, apply_freshness, derive, finalize,
+                      parse_as_of, reconcile, to_float)
 from .sources import akshare_adapter, eastmoney, fred, multpl, sina, stooq, tencent, yahoo
 
 A_INDEX_KEYS = {
@@ -741,10 +741,10 @@ def fetch_snapshot(
     cn10 = indicators.get("cn10y")
     cn2 = indicators.get("cn2y")
     if cn10 and cn2 and cn10.value is not None and cn2.value is not None:
-        indicators["cn_yield_spread"] = Indicator(
-            key="cn_yield_spread", name="中国10Y-2Y期限利差",
+        indicators["cn_yield_spread"] = derive(
+            [cn10, cn2], key="cn_yield_spread", name="中国10Y-2Y期限利差",
             value=cn10.value - cn2.value, unit="%",
-            source="akshare", sources=["akshare"], quality="medium",
+            source="akshare", sources=["akshare"],
             warnings=["中国10年期国债收益率 - 中国2年期国债收益率"],
         )
     indicators.update(_build_hk_indicators(result_map, tolerance))
@@ -757,10 +757,10 @@ def fetch_snapshot(
     ]:
         div = indicators.get(div_key)
         if cn10 and div and cn10.value is not None and div.value is not None:
-            indicators[spread_key] = Indicator(
-                key=spread_key, name=name, value=div.value - cn10.value,
+            indicators[spread_key] = derive(
+                [div, cn10], key=spread_key, name=name, value=div.value - cn10.value,
                 unit="%", source="akshare", sources=["akshare"],
-                quality="medium", warnings=["股息率减去中国10年期国债收益率"],
+                warnings=["股息率减去中国10年期国债收益率"],
             )
 
     # 增强指标只随 --all 产出：没抓增强源却把它们印成 unavailable 等于谎报「抓过」。

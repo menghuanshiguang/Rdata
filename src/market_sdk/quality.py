@@ -91,6 +91,40 @@ def apply_freshness(indicators: dict[str, Indicator], max_age_days: float = DEFA
     return indicators
 
 
+#: 时效与质量的严重程度：派生指标继承输入里最差的那一档。
+_DS_RANK = {"live": 0, "source": 1, "unknown": 2}
+_Q_RANK = {"high": 0, "medium": 1, "stale": 2, "conflict": 3, "unavailable": 4}
+
+
+def derive(inputs: Iterable[Indicator], key: str, name: str, value: Optional[float],
+           unit: str = "", source: str = "", sources: Optional[Iterable[str]] = None,
+           warnings: Optional[Iterable[str]] = None,
+           max_age_days: float = DEFAULT_MAX_AGE_DAYS,
+           today: Optional[_dt.date] = None) -> Indicator:
+    """派生指标（相减、比值）继承输入里最差的时效与质量。
+
+    直接构造的 Indicator 默认 date_source="live"，finalize 会判它新鲜可用；
+    若输入其实是 stale/unknown（如跨日回退的国债收益率），相减出来的
+    「股债性价比」就会被当成今天的数。派生值不得比它的来源更新。
+    """
+    ins = list(inputs)
+    ind = Indicator(
+        key=key, name=name, value=value, unit=unit, source=source,
+        sources=list(sources or []), warnings=list(warnings or []),
+    )
+    if ins:
+        ind.date_source = max((i.date_source or "live" for i in ins),
+                              key=lambda s: _DS_RANK.get(s, 2))
+        worst_q = max((i.quality or "medium" for i in ins), key=lambda s: _Q_RANK.get(s, 4))
+        # 派生值不经过多源交叉，最好只算 medium
+        ind.quality = worst_q if _Q_RANK.get(worst_q, 4) > _Q_RANK["medium"] else "medium"
+        dates = sorted(i.as_of for i in ins if i.as_of)
+        ind.as_of = dates[0] if dates else ""
+    else:
+        ind.date_source = "unknown"
+    return finalize(ind, max_age_days=max_age_days, today=today)
+
+
 def to_float(value: Any) -> Optional[float]:
     """安全转 float，拒绝 None/NaN/inf。"""
     if value is None:
