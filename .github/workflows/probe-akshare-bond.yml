@@ -1,0 +1,99 @@
+name: probe-akshare-bond
+
+# 一次性探针（跑完即删）：只回答两个问题
+#   ① ak.bond_zh_us_rate() 到底返回什么？返回空是接口改了签名/字段，还是真没数据。
+#      适配器里 except Exception: return {} 把异常吞了，本地（无 akshare）也复现不了，
+#      所以必须把原始异常和原始 DataFrame 打出来。
+#   ② 它最后一行的「日期」是哪天 —— 今天的、上一交易日的、还是卡在几个月前。
+#      这决定 cn10y/cn2y/us2y/us10y/us30y 该标 live 还是 source（现在已改成带日期走 source）。
+# 不做断言、不判成败。
+
+on:
+  workflow_dispatch:
+
+jobs:
+  probe:
+    runs-on: windows-latest
+    timeout-minutes: 20
+    env:
+      # Windows runner 默认 cp1252，中文一 print 就 UnicodeEncodeError
+      PYTHONIOENCODING: utf-8
+      PYTHONUTF8: "1"
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - name: 检出代码
+        uses: actions/checkout@v4
+
+      - name: 安装 Python 3.12
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: 安装依赖
+        run: |
+          python -m pip install --upgrade pip --quiet
+          python -m pip install "akshare>=1.12" --quiet
+          python -m pip install . --quiet
+          python -c "import akshare; print('akshare_version=%s' % akshare.__version__)"
+
+      - name: 探针① 原始返回（异常 + 形状 + 字段 + 最后几行）
+        run: |
+          python - <<'PY'
+          import sys, datetime, inspect, traceback
+          sys.stdout.reconfigure(encoding="utf-8")
+          import akshare as ak
+
+          print("now_local =", datetime.datetime.now().strftime("%Y-%m-%d %H:%M:%S %A"))
+
+          try:
+              print("signature =", inspect.signature(ak.bond_zh_us_rate))
+          except Exception:
+              traceback.print_exc()
+
+          for days in (45, 400):
+              start = (datetime.datetime.now() - datetime.timedelta(days=days)).strftime("%Y%m%d")
+              print("\n=== bond_zh_us_rate(start_date=%s) ===" % start)
+              try:
+                  df = ak.bond_zh_us_rate(start_date=start)
+                  print("type =", type(df).__name__)
+                  if df is None:
+                      print("returned None")
+                      continue
+                  print("shape =", getattr(df, "shape", "?"))
+                  print("columns =", list(getattr(df, "columns", [])))
+                  print("empty =", getattr(df, "empty", "?"))
+                  if not getattr(df, "empty", True):
+                      print("first_date =", df.iloc[0].get("日期"))
+                      print("last_date  =", df.iloc[-1].get("日期"))
+                      print("last_5_rows:")
+                      for _, r in df.tail(5).iterrows():
+                          print("   ", {str(k): str(v) for k, v in r.items()})
+              except Exception:
+                  print("EXCEPTION:")
+                  traceback.print_exc()
+
+          print("\n=== 不带 start_date 再试一次 ===")
+          try:
+              df = ak.bond_zh_us_rate()
+              print("shape =", getattr(df, "shape", "?"), "empty =", getattr(df, "empty", "?"))
+              if not getattr(df, "empty", True):
+                  print("last_date =", df.iloc[-1].get("日期"))
+          except Exception:
+              traceback.print_exc()
+          PY
+
+      - name: 探针② 生产适配器的返回值（区分接口坏还是我们适配器坏）
+        run: |
+          python - <<'PY'
+          import sys, json, traceback
+          sys.stdout.reconfigure(encoding="utf-8")
+          from market_sdk.sources import akshare_adapter
+
+          try:
+              out = akshare_adapter.fetch_us_bond_yields()
+              print("fetch_us_bond_yields =", json.dumps(out, ensure_ascii=False))
+          except Exception:
+              traceback.print_exc()
+          PY
