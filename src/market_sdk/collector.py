@@ -9,7 +9,8 @@ from typing import Any, Callable, Optional
 from .cache import DailyCache
 from .config import DEFAULT_CONFIG, ensure_dirs, load_config
 from .models import Indicator, MarketSnapshot
-from .quality import reconcile, to_float
+from .quality import (DEFAULT_MAX_AGE_DAYS, apply_freshness, finalize, parse_as_of,
+                      reconcile, to_float)
 from .sources import akshare_adapter, eastmoney, fred, multpl, sina, stooq, tencent, yahoo
 
 A_INDEX_KEYS = {
@@ -232,12 +233,20 @@ def _build_bond_indicators(
             row = fred_data.get(key)
             value = row.get("value") if row else None
             if value is not None:
-                candidates.append({"source": "fred", "value": value})
+                # FRED 取的是序列里最后一个有效值，不一定是今天 → 必须带源日期
+                candidates.append({"source": "fred", "value": value,
+                                   "timestamp": row.get("date", "")})
         if akshare_data:
             ak_value = akshare_data.get(ak_key)
             if ak_value is not None:
                 candidates.append({"source": "akshare", "value": ak_value})
-        out[out_key] = reconcile(out_key, name, candidates, unit="%", tolerance=tolerance)
+        dated = [c for c in candidates if c.get("timestamp")]
+        as_of = max((c["timestamp"] for c in dated), default="")
+        out[out_key] = reconcile(
+            out_key, name, candidates, unit="%", tolerance=tolerance,
+            # 只有 FRED 会给出日期；akshare 那条没有日期但取的是当前值 → live
+            date_source="source" if as_of else "live", as_of=as_of,
+        )
     return out
 
 
@@ -255,17 +264,17 @@ def _build_buffett(
         cval = cap.get("value") if cap else None
         if gval and cval and gval > 0:
             ratio = cval / gval * 100
-            return Indicator(
+            return finalize(Indicator(
                 "buffett", "巴菲特指标", value=ratio, unit="%", source="fred",
                 sources=["fred"], quality="medium",
                 timestamp=gdp.get("date", ""),
                 warnings=["由 FRED GDP + 美股总市值计算，非多源验证"],
-            )
+            ), date_source="source", as_of=gdp.get("date", ""))
     # 自定义估算：标普500点位 * 系数 ≈ 美股总市值，再除以美国名义GDP
     if spx_value and us_gdp_trillion:
         estimated_market_cap = spx_value * coeff
         ratio = estimated_market_cap / (us_gdp_trillion * 1e12) * 100
-        return Indicator(
+        return finalize(Indicator(
             "buffett", "巴菲特指标（估算）", value=ratio, unit="%",
             source="multpl+spx", sources=["multpl", "spx"],
             quality="low", timestamp="",
@@ -277,7 +286,7 @@ def _build_buffett(
                 "market_cap_estimate": estimated_market_cap,
             },
             warnings=["估算值：标普500点位×市值系数÷美国GDP，非官方精确数据，口径为总市值/GDP"],
-        )
+        ), date_source="unknown")
     return Indicator("buffett", "巴菲特指标", unit="%", quality="unavailable")
 
 
@@ -386,13 +395,21 @@ def _build_enhanced_indicators(result_map: dict[str, Any], tolerance: float) -> 
                 "source": "akshare" if source_name == "akshare_enhanced" else "eastmoney",
                 "value": north["north_net"],
                 "timestamp": north.get("date", ""),
-                "unit": north.get("unit", "元"),
+                # 单位必须由 adapter 声明：eastmoney 给元、akshare 给亿元，
+                # 落到 reconcile 的默认值就会把亿元当元印出来（379.75 亿 → 379 元）。
+                "unit": north.get("unit") or "元",
             })
     if north_candidates:
         nonzero = [c for c in north_candidates if c.get("value")]
         if nonzero:
+            # 北向资金最容易被“回退到上一个有效交易日”坑：akshare 在休市/当日为 0 时会
+            # 回退到历史，2026-12-01 那次拿到的是 2026-04-08 的数。有源日期就按 source
+            # 判年龄（超阈值 → stale、不可用），没有日期的一律 unknown。
+            dated = [c for c in nonzero if c.get("timestamp")]
+            as_of = max((c["timestamp"] for c in dated), default="")
             out["north_money"] = reconcile(
                 "north_money", "北向资金", nonzero, unit="元", tolerance=tolerance,
+                date_source="source" if as_of else "live", as_of=as_of,
             )
         else:
             out["north_money"] = Indicator(
@@ -423,18 +440,33 @@ def _build_enhanced_indicators(result_map: dict[str, Any], tolerance: float) -> 
 
 
 def _build_hk_indicators(result_map: dict[str, Any], tolerance: float) -> dict[str, Indicator]:
+    """恒指/恒科：腾讯主源，akshare 备选，两路都拿不到才 unavailable。
+
+    akshare 的 stock_hk_index_spot_sina() 在 GitHub runner 上稳定返回空，
+    而腾讯的 fetch_quotes 一直有值 —— 恒生科技是李大霄每天讲的东西，不能空着。
+    """
     out: dict[str, Indicator] = {}
-    data = result_map.get("akshare_hk") or {}
-    for key, name in [("hsi", "恒生指数"), ("hstech", "恒生科技")]:
-        item = data.get(key)
-        if item and item.get("price") is not None:
-            out[key] = reconcile(
-                key, name,
-                [{"source": "akshare", "value": item["price"], "change_pct": item.get("change_pct")}],
-                unit="点", tolerance=tolerance,
-            )
+    tencent_hk = {str(k).lower(): v for k, v in (result_map.get("tencent_hk") or {}).items()}
+    ak_hk = result_map.get("akshare_hk") or {}
+    for key, tkey, name in [("hsi", "hkhsi", "恒生指数"), ("hstech", "hkhstech", "恒生科技")]:
+        candidates: list[dict[str, Any]] = []
+        t = tencent_hk.get(tkey)
+        if t and t.get("price") is not None:
+            candidates.append({
+                "source": "tencent", "value": t["price"],
+                "change_pct": t.get("change_pct"), "timestamp": t.get("timestamp", ""),
+            })
+        a = ak_hk.get(key)
+        if a and a.get("price") is not None:
+            candidates.append({
+                "source": "akshare", "value": a["price"],
+                "change_pct": a.get("change_pct"), "timestamp": a.get("timestamp", ""),
+            })
+        if candidates:
+            out[key] = reconcile(key, name, candidates, unit="点", tolerance=tolerance)
         else:
-            out[key] = Indicator(key=key, name=name, unit="点", quality="unavailable")
+            out[key] = Indicator(key=key, name=name, unit="点", quality="unavailable",
+                                 warnings=["腾讯与 akshare 两路都没拿到"])
     return out
 
 
@@ -602,6 +634,9 @@ def _run_collect_tasks(cfg: dict[str, Any], enhanced: bool = True) -> tuple[dict
         "eastmoney_fund_flow": lambda: eastmoney.fetch_fund_flow(timeout=timeout),
         "eastmoney_north": lambda: eastmoney.fetch_north_money(timeout=timeout),
         "eastmoney_sectors": lambda: eastmoney.fetch_industry_sectors(timeout=timeout, top=5),
+        # 恒指/恒科走腾讯：akshare 的 stock_hk_index_spot_sina() 在 runner 上返回空，
+        # 而同一个库的 fetch_quotes(["hkHSI","hkHSTECH"]) 一直有数据（market daxiao 就是用它）。
+        "tencent_hk": lambda: tencent.fetch_quotes(["hkHSI", "hkHSTECH"], timeout=timeout),
         "sina_global": lambda: sina.fetch_globals(timeout=timeout),
         "tencent_global": lambda: tencent.fetch_globals(timeout=timeout),
         "yahoo_global": lambda: yahoo.fetch_quotes(
@@ -660,6 +695,15 @@ def fetch_snapshot(
     if use_cache and not force_refresh:
         cached = cache.get(date)
         if cached and cached.indicators:
+            # 缓存命中的值不是本次实时取的，但它知道自己是什么时候抓的（generated_at）。
+            # 标成 source 并按抓取日期算年龄，别冒充 live。
+            captured = parse_as_of(cached.generated_at) or parse_as_of(date)
+            for ind in cached.indicators.values():
+                ind.date_source = "source"
+                ind.timestamp = captured.isoformat() if captured else ""
+            apply_freshness(cached.indicators,
+                            max_age_days=float(cfg.get("max_age_days", DEFAULT_MAX_AGE_DAYS)),
+                            today=captured)
             return cached
 
     start = time.time()
@@ -732,6 +776,14 @@ def fetch_snapshot(
     for name, st in source_status.items():
         if not st.get("ok"):
             errors.append(f"{name}: {st.get('error', 'unknown')}")
+
+    # 新鲜度只在**这一处**判：所有指标（含没走 reconcile 的手工构造项）统一算
+    # as_of / age_days / usable，并把过期的降成 stale。下游只许读 usable。
+    apply_freshness(
+        indicators,
+        max_age_days=float(cfg.get("max_age_days", DEFAULT_MAX_AGE_DAYS)),
+        today=datetime.strptime(date, "%Y%m%d").date(),
+    )
 
     snapshot = MarketSnapshot(
         date=date,

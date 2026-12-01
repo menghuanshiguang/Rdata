@@ -137,12 +137,14 @@ def fetch_north_money() -> dict[str, Any]:
                     north += v
                     found = True
         if found and north != 0:
-            return {"north_net": north, "source": "akshare", "date": str(row.get("交易日期", "")), "current": True}
+            # akshare 的资金净流入单位是亿元，这里统一折成元交给上游，单位随值一起声明。
+            return {"north_net": north * 1e8, "source": "akshare",
+                    "date": str(row.get("交易日期", "")), "current": True, "unit": "元"}
         # 当前为0/休市时，回退到最近一个有效历史交易日
         hist = _fetch_north_history()
         if hist:
             return hist
-        return {"north_net": None, "source": "akshare"}
+        return {"north_net": None, "source": "akshare", "unit": "元"}
     except Exception:
         return _fetch_north_history()
 
@@ -164,7 +166,9 @@ def _fetch_north_history() -> dict[str, Any]:
                 v = _to_float(row.get(col))
                 if v is not None:
                     return {
-                        "north_net": v,
+                        # 同上：亿元折元；历史回退必须把源日期带上去，否则上游算不出年龄
+                        "north_net": v * 1e8,
+                        "unit": "元",
                         "source": "akshare_history",
                         "date": str(row.get("日期", "")),
                         "unit": "亿元",
