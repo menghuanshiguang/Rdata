@@ -50,7 +50,7 @@ def _line(name: str, indicator: Optional[Indicator], suffix: str = "") -> str:
     if indicator is None or indicator.value is None:
         return f"{name}：暂无数据"
     # 金额类（元）用万/亿缩写，别印成 -15045853156.00 元；后缀自己带亿/万亿，不再拼单位
-    if "元" in (suffix or ""):
+    if (suffix or "").strip() == "元":
         value, suffix = format_amount_cn(indicator.value), "元"
     else:
         value = _num(indicator.value)

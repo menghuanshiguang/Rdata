@@ -161,8 +161,11 @@ def main(argv: list[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if args.command == "fetch":
+        # 只抓一次：早先这里调了两次 fetch_snapshot，JSON/Excel 来自第一次、文本摘来自第二次，
+        # 源端一抖动两份产物就自相矛盾（2026-12-01 出现过 JSON 里恒指为空、文本里有值）。
         snapshot = fetch_snapshot(config=cfg, force_refresh=args.force, enhanced=args.all)
-        summary = fetch_daily_summary(config=cfg, force_refresh=args.force, enhanced=args.all)
+        from .summarizer import Summary
+        summary = Summary(snapshot)
     else:
         # 默认/ summary
         summary = fetch_daily_summary(config=cfg, force_refresh=getattr(args, "force", False))
