@@ -32,9 +32,13 @@ scripts\fetch_all.bat
 或命令行：
 
 ```bash
-market fetch --all
+market fetch --all      # 核心 + 增强（资金/估值/两融/情绪/回购/破净/新基金/IPO），25 个数据源
+market fetch            # 只抓核心（行情/全球/宏观/汇率），14 个数据源，快一倍
 market summary
 ```
+
+`--all` 决定跑不跑增强数据源：不加就只出核心指标，增强那一批指标不会以 `unavailable`
+的形式假装抓过。
 
 ## 个股/ETF 级数据命令 (v0.2 新增)
 

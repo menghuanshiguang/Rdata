@@ -579,8 +579,20 @@ def _build_institutional_indicators(result_map: dict[str, Any], tolerance: float
     return out
 
 
-def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, Any]]:
-    """并行执行所有数据源任务，返回 (result_map, source_status)。"""
+#: 只有 `market fetch --all` 才跑的数据源：它们只喂增强指标（资金/估值/两融/情绪/
+#: 回购/破净/新基金/IPO）。核心行情与宏观走另一批，不受 --all 影响。
+ENHANCED_TASKS = frozenset({
+    "eastmoney_fund_flow", "eastmoney_north", "eastmoney_sectors",
+    "akshare_enhanced", "akshare_valuation", "akshare_margin", "akshare_sentiment",
+    "akshare_repurchase", "akshare_breaknet", "akshare_newfund", "akshare_ipo",
+})
+
+
+def _run_collect_tasks(cfg: dict[str, Any], enhanced: bool = True) -> tuple[dict[str, Any], dict[str, Any]]:
+    """并行执行数据源任务，返回 (result_map, source_status)。
+
+    enhanced=False 时跳过 ENHANCED_TASKS（`market fetch` 的默认行为）；`--all` 打开。
+    """
     timeout = float(cfg.get("timeout", 6))
     tasks: dict[str, Callable[[], Any]] = {
         "eastmoney_indices": lambda: eastmoney.fetch_indices(timeout=timeout),
@@ -613,6 +625,9 @@ def _run_collect_tasks(cfg: dict[str, Any]) -> tuple[dict[str, Any], dict[str, A
         "multpl_gdp": lambda: multpl.fetch_us_gdp(),
     }
 
+    if not enhanced:
+        tasks = {k: v for k, v in tasks.items() if k not in ENHANCED_TASKS}
+
     status: dict[str, Any] = {}
     result_map: dict[str, Any] = {}
     workers = int(cfg.get("max_workers", 8))
@@ -630,8 +645,13 @@ def fetch_snapshot(
     config: Optional[dict[str, Any]] = None,
     use_cache: bool = True,
     force_refresh: bool = False,
+    enhanced: bool = True,
 ) -> MarketSnapshot:
-    """抓取当日核心 + 增强数据并返回 MarketSnapshot。"""
+    """抓取当日数据并返回 MarketSnapshot。
+
+    enhanced=False 只抓核心行情与宏观，不碰增强数据源、也不产出增强指标 —— 这是
+    `market fetch` 的默认档；`market fetch --all` 传 True。
+    """
     cfg = load_config(config) if config is None else config
     ensure_dirs(cfg)
     date = _today()
@@ -644,7 +664,7 @@ def fetch_snapshot(
 
     start = time.time()
     errors: list[str] = []
-    result_map, source_status = _run_collect_tasks(cfg)
+    result_map, source_status = _run_collect_tasks(cfg, enhanced=enhanced)
     tolerance = float(cfg.get("tolerance", 0.005))
 
     indicators: dict[str, Indicator] = {}
@@ -684,7 +704,6 @@ def fetch_snapshot(
             warnings=["中国10年期国债收益率 - 中国2年期国债收益率"],
         )
     indicators.update(_build_hk_indicators(result_map, tolerance))
-    indicators.update(_build_valuation_indicators(result_map, tolerance))
 
     # 股息率 - 中国10Y国债 = 股债性价比（正值说明股息率高于国债利率）
     cn10 = indicators.get("cn10y")
@@ -700,12 +719,14 @@ def fetch_snapshot(
                 quality="medium", warnings=["股息率减去中国10年期国债收益率"],
             )
 
-    indicators.update(_build_sentiment_indicators(result_map, tolerance))
-    indicators.update(_build_margin_indicators(result_map, tolerance))
-    indicators.update(_build_institutional_indicators(result_map, tolerance))
-
-    if cfg.get("enable_enhanced", True):
-        indicators.update(_build_enhanced_indicators(result_map, tolerance))
+    # 增强指标只随 --all 产出：没抓增强源却把它们印成 unavailable 等于谎报「抓过」。
+    if enhanced:
+        indicators.update(_build_valuation_indicators(result_map, tolerance))
+        indicators.update(_build_sentiment_indicators(result_map, tolerance))
+        indicators.update(_build_margin_indicators(result_map, tolerance))
+        indicators.update(_build_institutional_indicators(result_map, tolerance))
+        if cfg.get("enable_enhanced", True):
+            indicators.update(_build_enhanced_indicators(result_map, tolerance))
 
     # 记录错误
     for name, st in source_status.items():
@@ -734,7 +755,9 @@ def fetch_daily_summary(
     config: Optional[dict[str, Any]] = None,
     use_cache: bool = True,
     force_refresh: bool = False,
+    enhanced: bool = True,
 ):
     from .summarizer import Summary
-    snapshot = fetch_snapshot(config=config, use_cache=use_cache, force_refresh=force_refresh)
+    snapshot = fetch_snapshot(config=config, use_cache=use_cache, force_refresh=force_refresh,
+                              enhanced=enhanced)
     return Summary(snapshot)

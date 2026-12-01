@@ -24,7 +24,8 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command")
 
     fetch_p = sub.add_parser("fetch", help="抓取市场数据并生成报告")
-    fetch_p.add_argument("--all", action="store_true", help="抓取核心+增强数据")
+    fetch_p.add_argument("--all", action="store_true",
+                         help="抓核心+增强数据(资金/估值/两融/情绪/回购/破净/新基金/IPO)；不加只抓核心")
     fetch_p.add_argument("--force", action="store_true", help="忽略当日缓存强制刷新")
     fetch_p.add_argument("--output", default=None, help="输出目录，默认使用 config.json")
 
@@ -160,8 +161,8 @@ def main(argv: list[str] | None = None) -> int:
     output_dir.mkdir(parents=True, exist_ok=True)
 
     if args.command == "fetch":
-        snapshot = fetch_snapshot(config=cfg, force_refresh=args.force)
-        summary = fetch_daily_summary(config=cfg, force_refresh=args.force)
+        snapshot = fetch_snapshot(config=cfg, force_refresh=args.force, enhanced=args.all)
+        summary = fetch_daily_summary(config=cfg, force_refresh=args.force, enhanced=args.all)
     else:
         # 默认/ summary
         summary = fetch_daily_summary(config=cfg, force_refresh=getattr(args, "force", False))
