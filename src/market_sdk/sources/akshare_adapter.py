@@ -63,7 +63,10 @@ def fetch_us_bond_yields() -> dict[str, Any]:
         return {}
     try:
         start = datetime.now() - timedelta(days=45)
-        df = ak.bond_zh_us_rate(start_date=start.strftime("%Y%m%d"))
+        # akshare 1.20.41 起 bond_zh_us_rate 更名为 bond_zh_us_yield_em（只有 start_date
+        # 一个参数）。请求里虽是 sr=-1 倒序，但函数返回前会 sort_values("日期") 重新升序
+        # （bond_em.py:136，v1.20.70 源码），再按 start_date 切片，所以末行才是最新。
+        df = ak.bond_zh_us_yield_em(start_date=start.strftime("%Y%m%d"))
         if df is None or df.empty:
             return {}
         row = df.iloc[-1]
