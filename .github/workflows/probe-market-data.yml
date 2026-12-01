@@ -42,7 +42,17 @@ jobs:
           t2=$(date +%s)
           echo "package_install_seconds=$((t2 - t1))"
           echo "::notice::package_install_seconds=$((t2 - t1))"
+
+          # 生产形式：runner 上要能匿名 clone 到公开仓库并装上。`pip install .` 只证明
+          # 打包与依赖解析没问题，走不到这条路 —— 这一条失败就说明生产装法不成立。
+          t_git0=$(date +%s)
+          python -m pip install "git+https://github.com/menghuanshiguang/Rdata.git@master" --quiet
+          t_git1=$(date +%s)
+          echo "git_install_seconds=$((t_git1 - t_git0))"
+          echo "::notice::git_install_seconds=$((t_git1 - t_git0))"
+
           python -m pip list --format=freeze | grep -Ei "^(akshare|pandas|numpy|requests|openpyxl)=" || true
+          python -c "import market_sdk, os; print('market_sdk_from=%s' % os.path.dirname(market_sdk.__file__))"
 
       - name: 探针② 跑 market fetch --all（记录总耗时）
         run: |
