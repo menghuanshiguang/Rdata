@@ -171,7 +171,6 @@ def _fetch_north_history() -> dict[str, Any]:
                         "unit": "元",
                         "source": "akshare_history",
                         "date": str(row.get("日期", "")),
-                        "unit": "亿元",
                         "historical": True,
                     }
         return {}
