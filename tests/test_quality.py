@@ -56,10 +56,6 @@ class TestSummary(unittest.TestCase):
         self.assertIn("今日", text)
 
 
-if __name__ == "__main__":
-    unittest.main()
-
-
 class TestFreshness(unittest.TestCase):
     """date_source / age_days / usable 的口径（督查 2026-12-01 定死）。
 
@@ -170,6 +166,41 @@ class TestFreshness(unittest.TestCase):
         self.assertEqual(spread.date_source, "live")
         self.assertEqual(spread.quality, "medium")   # 派生不算交叉验证
         self.assertTrue(spread.usable)
+
+
+class TestBondFreshness(unittest.TestCase):
+    """国债收益率带源日期（akshare 的 bond_zh_us_rate 最后一行不一定是今天）。"""
+
+    def test_akshare_old_date_is_stale(self):
+        import datetime as dt
+        from market_sdk.collector import _build_bond_indicators
+        old = (dt.date.today() - dt.timedelta(days=237)).isoformat()
+        out = _build_bond_indicators(None, {"us10y": 4.2, "date": old}, 0.005)
+        ind = out["us10y"]
+        self.assertEqual(ind.date_source, "source")
+        self.assertEqual(ind.as_of, old)
+        self.assertEqual(ind.quality, "stale")
+        self.assertFalse(ind.usable)
+
+    def test_akshare_today_is_usable(self):
+        import datetime as dt
+        from market_sdk.collector import _build_bond_indicators
+        today = dt.date.today().isoformat()
+        out = _build_bond_indicators(None, {"us10y": 4.2, "date": today}, 0.005)
+        self.assertEqual(out["us10y"].date_source, "source")
+        self.assertEqual(out["us10y"].age_days, 0.0)
+        self.assertTrue(out["us10y"].usable)
+
+    def test_oldest_candidate_date_wins(self):
+        """FRED 新鲜、akshare 八个月前：调和值是混出来的，只能按最旧来源判新旧。"""
+        import datetime as dt
+        from market_sdk.collector import _build_bond_indicators
+        today = dt.date.today()
+        fred = {"dgs10": {"value": 4.2, "date": today.isoformat()}}
+        ak = {"us10y": 4.2, "date": (today - dt.timedelta(days=100)).isoformat()}
+        ind = _build_bond_indicators(fred, ak, 0.005)["us10y"]
+        self.assertEqual(ind.quality, "stale")
+        self.assertFalse(ind.usable)
 
 
 if __name__ == "__main__":

@@ -239,12 +239,16 @@ def _build_bond_indicators(
         if akshare_data:
             ak_value = akshare_data.get(ak_key)
             if ak_value is not None:
-                candidates.append({"source": "akshare", "value": ak_value})
+                # bond_zh_us_rate 给的是按日期排的历史表，最后一行不一定是今天（周末、
+                # 节假日、源自身滞后都有可能）——它返回的 日期 必须带上，不能默认 live。
+                candidates.append({"source": "akshare", "value": ak_value,
+                                   "timestamp": akshare_data.get("date", "")})
         dated = [c for c in candidates if c.get("timestamp")]
-        as_of = max((c["timestamp"] for c in dated), default="")
+        # 取最旧的那条日期：调和中位数是所有候选混出来的，只能按最旧的来源算新鲜度，
+        # 否则一条八个月前的 akshare 值会被一条新鲜的 FRED 日期洗白。
+        as_of = min((c["timestamp"] for c in dated), default="")
         out[out_key] = reconcile(
             out_key, name, candidates, unit="%", tolerance=tolerance,
-            # 只有 FRED 会给出日期；akshare 那条没有日期但取的是当前值 → live
             date_source="source" if as_of else "live", as_of=as_of,
         )
     return out
@@ -728,15 +732,21 @@ def fetch_snapshot(
         us_gdp_data.get("gdp_trillion") if us_gdp_data else None,
         tolerance,
     )
+    # 国债这几条同样带源日期：akshare 最后一行就是它的数据日期，不是"现在"。
+    bond_date = akshare_bond.get("date", "")
     indicators["cn10y"] = reconcile(
         "cn10y", "中国10年期国债收益率",
-        [{"source": "akshare", "value": akshare_bond.get("cn10y")}] if akshare_bond.get("cn10y") is not None else [],
+        [{"source": "akshare", "value": akshare_bond.get("cn10y"), "timestamp": bond_date}]
+        if akshare_bond.get("cn10y") is not None else [],
         unit="%", tolerance=tolerance,
+        date_source="source" if bond_date else "live", as_of=bond_date if bond_date else "",
     )
     indicators["cn2y"] = reconcile(
         "cn2y", "中国2年期国债收益率",
-        [{"source": "akshare", "value": akshare_bond.get("cn2y")}] if akshare_bond.get("cn2y") is not None else [],
+        [{"source": "akshare", "value": akshare_bond.get("cn2y"), "timestamp": bond_date}]
+        if akshare_bond.get("cn2y") is not None else [],
         unit="%", tolerance=tolerance,
+        date_source="source" if bond_date else "live", as_of=bond_date if bond_date else "",
     )
     cn10 = indicators.get("cn10y")
     cn2 = indicators.get("cn2y")
